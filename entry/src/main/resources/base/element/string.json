@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "闪搜主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "鸿蒙 PC 本地文件快速搜索工具"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "闪搜"
+    }
+  ]
+}

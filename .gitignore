@@ -1,0 +1,27 @@
+# ---- HarmonyOS / DevEco 构建产物 ----
+/.hvigor/
+/.idea/
+*.iml
+**/.preview/
+/build/
+/entry/build/
+/oh_modules/
+/entry/oh_modules/
+/local.properties
+/entry/local.properties
+
+# ---- 核心逻辑单测的转译产物 ----
+/.core-build/
+
+# ---- 发布打包产物 ----
+/dist/
+
+# ---- 签名材料：绝不入库 ----
+# 只保留说明文档；密钥库、私钥密码、证书请求、证书、Profile 全部忽略
+/signing/*
+!/signing/README.md
+
+# ---- 系统与临时文件 ----
+.DS_Store
+Thumbs.db
+*.log

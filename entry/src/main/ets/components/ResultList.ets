@@ -1,0 +1,151 @@
+import { FileRecord, SearchHit, SortBy } from '../core/Models';
+import { C_ACCENT, C_TEXT_3 } from '../common/Theme';
+import { FileDataSource } from './FileDataSource';
+import { ResultRow } from './ResultRow';
+
+/**
+ * 搜索结果表格：固定表头 + LazyForEach 虚拟列表。
+ * 表头点击在「名称 / 修改时间 / 大小」间切换排序，再点一次反向；
+ * selectedPath 变化时自动滚动到对应行（供方向键导航）。
+ */
+@Component
+export struct ResultList {
+  @Prop @Watch('onHitsChanged') hits: SearchHit[] = [];
+  @Prop @Watch('onSelectedChanged') selectedPath: string = '';
+  @Prop sortBy: SortBy = SortBy.RELEVANCE;
+  @Prop sortDesc: boolean = true;
+  @Prop nowMs: number = 0;
+  @Prop total: number = 0;
+  onSelect: (rec: FileRecord) => void = () => {
+  };
+  onOpen: (rec: FileRecord) => void = () => {
+  };
+  onReveal: (rec: FileRecord) => void = () => {
+  };
+  onCopyPath: (rec: FileRecord) => void = () => {
+  };
+  onSortClick: (sortBy: SortBy) => void = () => {
+  };
+  private dataSource: FileDataSource = new FileDataSource();
+  private scroller: Scroller = new Scroller();
+
+  aboutToAppear(): void {
+    this.dataSource.setData(this.hits);
+  }
+
+  onHitsChanged(): void {
+    this.dataSource.setData(this.hits);
+    if (this.hits.length > 0) {
+      this.scroller.scrollToIndex(0);
+    }
+  }
+
+  onSelectedChanged(): void {
+    const index: number = this.dataSource.indexOfPath(this.selectedPath);
+    if (index >= 0) {
+      this.scroller.scrollToIndex(index, true, ScrollAlign.AUTO);
+    }
+  }
+
+  private arrowColor(column: SortBy): string {
+    return this.sortBy === column ? C_ACCENT : '#C5CCD6';
+  }
+
+  build() {
+    Column() {
+      // 表头
+      Row() {
+        Row()
+          .width(3)
+          .margin({ right: 9 })
+        Text('名称')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.sortBy === SortBy.NAME ? C_ACCENT : C_TEXT_3)
+        if (this.sortBy === SortBy.NAME) {
+          Image($r('app.media.ic_arrow_up'))
+            .width(10)
+            .height(10)
+            .fillColor(C_ACCENT)
+            .margin({ left: 3 })
+            .rotate({ angle: this.sortDesc ? 180 : 0 })
+        }
+        Blank()
+        Row() {
+          Text('修改时间')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.sortBy === SortBy.MTIME ? C_ACCENT : C_TEXT_3)
+          if (this.sortBy === SortBy.MTIME) {
+            Image($r('app.media.ic_arrow_up'))
+              .width(10)
+              .height(10)
+              .fillColor(C_ACCENT)
+              .margin({ left: 3 })
+              .rotate({ angle: this.sortDesc ? 180 : 0 })
+          }
+        }
+        .width(122)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.onSortClick(SortBy.MTIME);
+        })
+
+        Row() {
+          Text('大小')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.sortBy === SortBy.SIZE ? C_ACCENT : C_TEXT_3)
+          if (this.sortBy === SortBy.SIZE) {
+            Image($r('app.media.ic_arrow_up'))
+              .width(10)
+              .height(10)
+              .fillColor(C_ACCENT)
+              .margin({ left: 3 })
+              .rotate({ angle: this.sortDesc ? 180 : 0 })
+          }
+        }
+        .width(76)
+        .justifyContent(FlexAlign.End)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.onSortClick(SortBy.SIZE);
+        })
+      }
+      .width('100%')
+      .height(38)
+      .padding({ left: 9, right: 14 })
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor('#FAFBFD')
+      .border({ width: { bottom: 1 }, color: '#EDF0F4' })
+
+      List({ scroller: this.scroller }) {
+        LazyForEach(this.dataSource, (hit: SearchHit) => {
+          ListItem() {
+            ResultRow({
+              hit: hit,
+              selected: this.selectedPath === hit.record.path,
+              nowMs: this.nowMs,
+              onSelect: this.onSelect,
+              onOpen: this.onOpen,
+              onReveal: this.onReveal,
+              onCopyPath: this.onCopyPath
+            })
+          }
+        }, (hit: SearchHit) => hit.record.path)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.None)
+      .divider({ strokeWidth: 0.5, color: '#F1F3F6', startMargin: 52, endMargin: 14 })
+      .cachedCount(8)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .backgroundColor('#FFFFFF')
+    .borderRadius(14)
+    .border({ width: 1, color: '#E5E9F0' })
+    .clip(true)
+  }
+}

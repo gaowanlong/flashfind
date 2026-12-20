@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.0.0",
+  "description": "闪搜 FlashFind - 鸿蒙 PC 本地文件快速搜索工具",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}
