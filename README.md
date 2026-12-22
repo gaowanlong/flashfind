@@ -6,7 +6,7 @@
 
 - 开发语言：ArkTS / ArkUI（Stage 模型，`entry` 模块）
 - 目标设备：`deviceTypes: ["2in1"]`，窗口最小尺寸 1024 × 640
-- SDK：HarmonyOS 6.1.1(24)，DevEco Studio 6.1.1 验证通过
+- SDK：HarmonyOS 26.0.1（API 26；`build-profile.json5` 写作 `"26.0.1"`），DevEco Studio 26.0.1 验证编译通过（同时保留模拟器实测记录，见 §9）
 - 数据全部留在本机应用沙箱，不联网、不上传任何文件名或路径
 
 ---
@@ -52,12 +52,14 @@ FlashFind/
 ├── oh-package.json5 / hvigorfile.ts / hvigor/
 ├── scripts/
 │   ├── run-core-tests.mjs              # 把 core/*.ets 转译后跑 Node 单测与性能冒烟
+│   ├── _deveco_env.sh                  # 共用：定位 DevEco Studio（优先 API 26）并导出工具链环境
 │   ├── gen-keys.sh                     # 生成项目专属密钥库 .p12 与证书请求 .csr
-│   ├── sign-hap.sh                     # 调试证书 + 调试 Profile 签名（可 --install 安装启动）
+│   ├── sign-hap.sh                     # 调试证书 + 调试 Profile 签名 HAP（可 --install 安装启动）
+│   ├── sign-app.sh                     # Developer ID 打包签名本地安装 .app（鸿蒙 PC 侧载，供 GitHub 分发）
 │   ├── device-udid.sh                  # 列出在线设备 UDID（加入 AGC 调试设备白名单用）
 │   └── release.sh                      # 构建并整理 GitHub Release 资产到 dist/
 ├── signing/                            # 签名材料目录（仅 README.md 入库；私钥/证书/Profile 均被忽略）
-├── docs/                               # 文档目录（发布说明等）
+├── docs/                               # 文档目录（Developer ID 本地安装指南、发布说明等）
 └── entry/
     ├── build-profile.json5 / hvigorfile.ts / oh-package.json5
     └── src/main/
@@ -392,21 +394,25 @@ SearchHeader.onChange ──► Index.onQueryChanged ──► scheduleSearch (1
 
 ## 9. 构建、运行与测试
 
-### 9.1 命令行构建 HAP
+### 9.1 命令行构建 HAP（DevEco Studio 26.0.1+ / SDK API 26）
+
+工程已升级到 **API 26**（`build-profile.json5` 中 `"targetSdkVersion": "26.0.1"`、`"compatibleSdkVersion": "26.0.1"`；`minAPIVersion` 编出为 `260001026`），需要 DevEco Studio 26.0.1 及以上（SDK `HarmonyOS 26.0.1`）。
 
 ```bash
 cd FlashFind
-export JAVA_HOME=/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home
-export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
-export PATH=$JAVA_HOME/bin:/Applications/DevEco-Studio.app/Contents/tools/node/bin:/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin:$PATH
-hvigorw --mode module -p product=default -p module=entry@default assembleHap \
+export FF_DEVECO_HOME="$HOME/Applications/DevEco-Studio.app"   # 按实际安装位置修改
+export JAVA_HOME="$FF_DEVECO_HOME/Contents/jbr/Contents/Home"
+export DEVECO_SDK_HOME="$FF_DEVECO_HOME/Contents/sdk"
+export PATH="$JAVA_HOME/bin:$FF_DEVECO_HOME/Contents/tools/node/bin:$FF_DEVECO_HOME/Contents/tools/hvigor/bin:$PATH"
+hvigorw --mode module -p product=default -p module=entry@default -p buildMode=release assembleHap \
   --analyze=normal --parallel --incremental --no-daemon
 ```
 
-- 产物：`entry/build/default/outputs/default/entry-default-unsigned.hap`
-- 工程不把签名配置写进仓库（`build-profile.json5` 的 `signingConfigs` 为空），`assembleHap` 输出 unsigned HAP：
-  可直接装**模拟器**；要产出可装真机的签名包，运行 `scripts/sign-hap.sh`（流程与材料申请见 §11）。
-- 亦可用 DevEco Studio 6.1.1 打开工程目录直接 Sync 与运行到 2in1 设备/模拟器（自动签名会自动写入本机配置）。
+- 产物：`entry/build/default/outputs/default/entry-default-unsigned.hap`（`bundleType=app`、`deviceTypes=["2in1"]`、`minAPIVersion=260001026`）。
+- 工程不把签名配置写进仓库（`build-profile.json5` 的 `signingConfigs` 为空），`assembleHap` 输出 unsigned HAP：可直接装**模拟器**；真机/鸿蒙 PC 分发见 §11（本地安装 `.app` 用 `scripts/sign-app.sh`，调试白名单 HAP 用 `scripts/sign-hap.sh`）。
+- API 26 的版本号写作 `"26.0.1"`，**不要**写旧格式 `"26.0.1(26)"`——否则 hvigor 报 `api version parameter is illegal! Expected format: <major>[.<minor>][.<patch>]`（旧 SDK 的 `"6.1.1(24)"` 写法仅适用于 API ≤ 24）。
+- 脚本会自动挑选 SDK API ≥ 26 的 DevEco 安装（本机同时存在旧版 `/Applications/DevEco-Studio.app`（API 24）与新版 `~/Applications/DevEco-Studio.app`（API 26）时优先后者），也可用 `FF_DEVECO_HOME` 指定。
+- 亦可用 DevEco Studio 26 打开工程目录直接 Sync 与运行到 2in1 模拟器/设备（自动签名会自动写入本机配置）。
 
 ### 9.2 核心逻辑单元测试
 
@@ -441,22 +447,24 @@ hvigorw --mode module -p product=default -p module=entry@default assembleHap \
 
 ## 11. 签名、安装与 GitHub 分发
 
-### 11.1 先明确限制：不存在「签一次就装到所有鸿蒙设备」的包
+### 11.1 先明确限制与可行路线
 
 | 机制 | 事实 |
 | --- | --- |
 | 未签名 HAP | 只能装**模拟器**（模拟器不校验签名）；真机 `hdc install` 会被拒 |
-| 调试证书 + 调试 Profile（debug） | 真机侧载的标准方式。Profile 由华为 AGC 签发，绑定 `bundle-name` 与 **`device-ids` UDID 白名单（最多 100 台）**；不在白名单的设备安装会报「签名证书profile文件中缺少当前设备的udid配置」 |
+| 调试证书 + 调试 Profile（debug） | 真机 `hdc install` 侧载的标准方式，但 Profile 由华为 AGC 签发，绑定 `bundle-name` 与 **`device-ids` UDID 白名单（最多 100 台）**；不在白名单的设备安装会报「签名证书profile文件中缺少当前设备的udid配置」 |
 | 发布证书 + 发布 Profile（release） | 不绑定 UDID，但官方仅允许通过 AppGallery（内部测试 / 上架）分发；直接 `hdc install` 会被系统拒绝，因此不能作为 GitHub 直装包 |
-| 私钥（`.p12`）与 Profile | 不能提交到仓库：私钥泄露 = 他人可冒名给 `com.longge.flashfind` 签名；Profile 会暴露设备 UDID 白名单 |
+| **Developer ID 证书 + Developer ID Profile（本地安装）** | **鸿蒙 PC 侧载/本地安装专用**：产物是 **`.app`** 安装包，不绑 UDID、不依赖应用市场，可任意渠道分发；系统要求 **HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）**，用户需在「设置 > 隐私和安全 > 高级」打开「允许来自非应用市场的应用」。证书**受限开放**，需向 `agconnect@huawei.com` 邮件申请；每账号最多 5 个证书、每应用最多 100 个 Profile；**不允许上架华为应用市场** |
+| 私钥（`.p12`）与 Profile | 不能提交到仓库：私钥泄露 = 他人可冒名给 `com.longge.flashfind` 签名；调试 Profile 会暴露设备 UDID 白名单 |
 
-因此「让其他鸿蒙设备安装调试」实际有三条路径：
+因此「让其他鸿蒙设备安装调试」实际有四条路径：
 
 | 方案 | 适用对象 | 对方要做什么 | 你要做什么 |
 | --- | --- | --- | --- |
-| **A. 自助自动签名**（推荐，零维护） | 装有 DevEco Studio、有华为账号的开发者/用户 | 下载 unsigned HAP 或克隆仓库 → DevEco 打开 → 登录华为账号 → 连接设备 → 勾选自动签名 → Run（见 11.3） | 保持工程可编译；Release 附 `*-unsigned.hap` 与说明 |
+| **A. 自助自动签名**（零维护） | 装有 DevEco Studio、有华为账号的开发者/用户 | 下载 unsigned HAP 或克隆仓库 → DevEco 打开 → 登录华为账号 → 连接设备 → 勾选自动签名 → Run（见 11.3） | 保持工程可编译；Release 附 `*-unsigned.hap` 与说明 |
 | **B. UDID 白名单**（≤ 100 台） | 固定的测试者/群友 | 运行 `scripts/device-udid.sh` 把 UDID 发给你；安装 `hdc install -r flashfind-<ver>-signed.hap` | AGC 把 UDID 加入调试设备 → 重新下载 `.p7b` → `scripts/sign-hap.sh` 重签 → 发 Release |
 | **C. AppGallery 分发 / 上架** | 面向所有鸿蒙用户 | 从应用市场安装 | AGC 创建应用 → 申请发布证书与发布 Profile → 上传 `.app`（需审核） |
+| **D. Developer ID + `.app` 本地安装**（鸿蒙 PC 推荐） | 鸿蒙 PC（HarmonyOS 7.0.0.130 SP9+）用户 | 打开「允许来自非应用市场的应用」开关后双击 `flashfind-<ver>-signed.app` 安装 | 发邮件开通 Developer ID 权限 → 申请 Developer ID 证书 + Profile → `scripts/sign-app.sh` 出签名 `.app` → 上传 GitHub Release（见 11.5） |
 
 ### 11.2 本仓库的签名工具链（自用 / 方案 B）
 
@@ -467,7 +475,9 @@ hvigorw --mode module -p product=default -p module=entry@default assembleHap \
 | `scripts/gen-keys.sh` | 生成项目专属 ECC P-256 密钥库 `signing/flashfind.p12`、证书请求 `signing/flashfind.csr`、凭据 `signing/credentials.txt`（`--force` 可重建） |
 | `scripts/device-udid.sh` | 列出当前在线设备的型号、类型与 UDID（复制到 AGC「设备管理」） |
 | `scripts/sign-hap.sh` | `hvigorw assembleHap` → `hap-sign-tool sign-app` → `verify-app` 校验 → 可选 `hdc install -r` 并 `aa start`；产物 `dist/flashfind-<ver>-signed.hap` |
-| `scripts/release.sh` | 构建并整理 `dist/`（unsigned HAP、有签名材料时的 signed HAP、`SHA256SUMS`），并打印 `gh release create` 命令 |
+| `scripts/sign-app.sh` | 方案 D：`hvigorw assembleHap`（API 26 release）→ 签 HAP → `app_packing_tool.jar --mode installer` 打 `.app` → 签 `.app` → 校验；产物 `dist/flashfind-<ver>-signed.app` |
+| `scripts/_deveco_env.sh` | 上述脚本共用：自动挑选 SDK API ≥ 26 的 DevEco Studio（`FF_DEVECO_HOME` 或 `~/Applications`、`/Applications`），导出 `JAVA_HOME` / `DEVECO_SDK_HOME` / 工具 jar 路径 |
+| `scripts/release.sh` | 构建并整理 `dist/`（unsigned HAP；有调试材料时附 signed HAP；有 Developer ID 材料时附 signed `.app`；`SHA256SUMS`），并打印 `gh release create` 命令 |
 
 一次性申请流程（约 5 分钟，需要已登录的华为开发者账号）：
 
@@ -495,7 +505,7 @@ hvigorw --mode module -p product=default -p module=entry@default assembleHap \
 
 ### 11.3 方案 A：使用者在 DevEco Studio 里自动签名（给 Release 下载者的指引）
 
-1. 用 DevEco Studio 6.1.1+ 打开工程根目录（或先 `git clone` 仓库），等待 Sync 完成；
+1. 用 DevEco Studio **26.0.1+**（SDK API 26）打开工程根目录（或先 `git clone` 仓库），等待 Sync 完成；
 2. 菜单 File → Project Structure → Project → **Signing Configs**，勾选 **Automatically generate signature**，按提示登录华为账号；
 3. 连接鸿蒙设备（开启开发者模式 + USB 调试），在设备列表选中它并点 Run。
    DevEco 会自动生成该账号下的调试证书、绑定本机 UDID 的调试 Profile，并把签名配置写回本地 `build-profile.json5`（这份本地改动不要提交）。
@@ -506,11 +516,35 @@ hvigorw --mode module -p product=default -p module=entry@default assembleHap \
 
 ```bash
 ./scripts/release.sh
-# 产出 dist/flashfind-<ver>-unsigned.hap、dist/flashfind-<ver>-signed.hap（有签名材料时）、dist/SHA256SUMS
-gh release create v<ver> dist/flashfind-<ver>-*.hap dist/SHA256SUMS \
+# 产出 dist/flashfind-<ver>-unsigned.hap、dist/flashfind-<ver>-signed.hap（有调试材料时）、
+#      dist/flashfind-<ver>-signed.app（有 Developer ID 材料时）、dist/SHA256SUMS
+gh release create v<ver> dist/flashfind-<ver>-*.* dist/SHA256SUMS \
   --title "闪搜 FlashFind v<ver>" --notes-file docs/release-notes-v<ver>.md
 ```
 
-- **附件策略**：`*-unsigned.hap` 面向所有人（方案 A 自助签名）；`*-signed.hap` 仅面向已加入白名单的设备（方案 B）；发布说明中写清两者区别与 UDID 申请方式。
-- **绝不附上** `.p12`、`credentials.txt`（私钥与密码）；`.p7b`/`.cer` 也无需附带（Profile 含设备 UDID 且必须配合同一密钥的私钥才有意义）。
-- 签名依赖华为账号与 UDID 白名单，建议只在本地执行；GitHub Actions 可只做编译与核心单测（需在 CI 里自行准备 HarmonyOS 命令行工具/SDK）。
+- **附件策略**：`*-signed.app` 面向鸿蒙 PC 用户（方案 D，开启系统侧载开关后双击安装）；`*-unsigned.hap` 面向模拟器/自助签名（方案 A）；`*-signed.hap` 仅面向已加入白名单的设备（方案 B）；发布说明中写清各产物区别与适用系统版本。
+- **绝不附上** `.p12`、`credentials.txt`（私钥与密码）；`.cer`/`.p7b` 也无需附带（Profile 必须配合同一密钥的私钥才有意义）。
+- 签名依赖华为账号，建议只在本地执行；GitHub Actions 可只做编译与核心单测（需在 CI 里自行准备 HarmonyOS 命令行工具/SDK）。
+
+### 11.5 方案 D：Developer ID + `.app` 本地安装（鸿蒙 PC 推荐）
+
+这是「推到 GitHub，让其他鸿蒙 PC 直接装」的路线：**不绑 UDID、不依赖应用市场、不限设备数量**，产物为 `flashfind-<ver>-signed.app`。
+
+**当前进度（2026-12-22）**
+
+- 应用已在开发者中心创建：**FlashFind 闪搜** / `com.longge.flashfind` / 支持设备 **PC/2in1**；`deviceTypes: ["2in1"]`、API 26 工程配置与 `.app` 打包签名脚本均已就绪并用测试证书全流程验证通过。
+- 阻塞点：Developer ID 证书**受限开放**，当前账号控制台「新增证书」只有「调试证书 / 发布证书」，**需要先用开发者账号注册邮箱向 `agconnect@huawei.com` 发申请邮件开通权限**。邮件草稿已填好放在 `signing/developer-id-email.txt`（不入库），主题与正文模板见 `docs/developer-id-application.md` §2。
+- 开通后只需 3 步：控制台申请 **Developer ID证书**（上传 `signing/flashfind.csr` → 保存 `signing/flashfind-developerid.cer`）→ 申请 **Developer ID Profile**（应用选 FlashFind 闪搜 → 下载保存 `signing/flashfind-developerid.p7b`）→ `./scripts/sign-app.sh`。
+
+**完整步骤**见 [`docs/developer-id-application.md`](docs/developer-id-application.md)（含邮件模板、控制台逐项填写、`.app` 内部结构与常见报错对照）。核心命令：
+
+```bash
+./scripts/gen-keys.sh          # 已有 signing/flashfind.p12 与 flashfind.csr 时跳过
+# （权限开通后）网页申请 Developer ID 证书 + Profile，分别存为 signing/flashfind-developerid.cer / .p7b
+./scripts/sign-app.sh          # 构建 HAP → 签 HAP → 打包 .app → 签 .app → verify
+./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
+```
+
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 双击 `flashfind-1.0.0-signed.app` 安装。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+
+**本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。

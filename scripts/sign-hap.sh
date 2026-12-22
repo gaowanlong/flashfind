@@ -109,44 +109,18 @@ EOF
   exit 2
 fi
 
-# ---------- 2. 工具链定位 ----------
-JAR="${FF_HAP_SIGN_TOOL:-}"
-if [ -z "$JAR" ]; then
-  for c in \
-    "${DEVECO_SDK_HOME:-}/default/openharmony/toolchains/lib/hap-sign-tool.jar" \
-    "${DEVECO_SDK_HOME:-}/openharmony/toolchains/lib/hap-sign-tool.jar" \
-    "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar"; do
-    if [ -n "$c" ] && [ -f "$c" ]; then JAR="$c"; break; fi
-  done
-fi
-[ -n "$JAR" ] && [ -f "$JAR" ] || die "找不到 hap-sign-tool.jar（设置 DEVECO_SDK_HOME 或 FF_HAP_SIGN_TOOL）"
+# ---------- 2. 工具链定位（DevEco Studio 26 优先，兼容旧安装） ----------
+# shellcheck source=scripts/_deveco_env.sh
+. "$ROOT/scripts/_deveco_env.sh"
+ff_load_deveco_env 26 || ff_load_deveco_env 0 || die "找不到 DevEco Studio（安装 DevEco Studio 26.0.1+ 或用 FF_DEVECO_HOME 指定）"
 
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
-  JAVA="$JAVA_HOME/bin/java"
-elif [ -x "/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home/bin/java" ]; then
-  JAVA="/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home/bin/java"
-  JAVA_HOME="/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home"
-elif command -v java >/dev/null 2>&1; then
-  JAVA="$(command -v java)"
-else
-  die "找不到 Java（安装 DevEco Studio 或设置 JAVA_HOME）"
-fi
-
-if [ -z "${JAVA_HOME:-}" ]; then
-  JAVA_HOME="$(cd "$(dirname "$JAVA")/.." && pwd)"
-fi
-export JAVA_HOME
-export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-/Applications/DevEco-Studio.app/Contents/sdk}"
-export PATH="$JAVA_HOME/bin:/Applications/DevEco-Studio.app/Contents/tools/node/bin:/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin:$PATH"
-
-HDC="${FF_HDC:-}"
-if [ -z "$HDC" ]; then
-  for c in \
-    "$DEVECO_SDK_HOME/default/openharmony/toolchains/hdc" \
-    "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc" \
-    "$(command -v hdc 2>/dev/null || true)"; do
-    if [ -n "$c" ] && [ -x "$c" ]; then HDC="$c"; break; fi
-  done
+JAR="${FF_HAP_SIGN_TOOL:-$SIGN_JAR}"
+[ -f "$JAR" ] || die "找不到 hap-sign-tool.jar（设置 FF_DEVECO_HOME 或 FF_HAP_SIGN_TOOL）"
+JAVA="$JAVA_HOME/bin/java"
+[ -x "$JAVA" ] || die "找不到 Java（安装 DevEco Studio 26.0.1+ 或用 FF_DEVECO_HOME 指定）"
+HDC="${FF_HDC:-$HDC}"
+if [ -z "$HDC" ] || [ ! -x "$HDC" ]; then
+  HDC="$(command -v hdc 2>/dev/null || true)"
 fi
 
 # ---------- 3. 工程元信息 ----------
@@ -154,24 +128,23 @@ VERSION="$(sed -n 's/.*"versionName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 VERSION="${VERSION:-0.0.0}"
 BUNDLE="$(sed -n 's/.*"bundleName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' AppScope/app.json5 2>/dev/null | head -1)"
 BUNDLE="${BUNDLE:-com.longge.flashfind}"
-COMPAT="$(sed -n 's/.*"compatibleSdkVersion"[^0-9]*([0-9.]*)[^0-9]*\([0-9][0-9]*\).*/\1/p' build-profile.json5 2>/dev/null | head -1)"
-case "$COMPAT" in ''|*[!0-9]*) COMPAT=24 ;; esac
+# compatibleVersion 是 API 级别：API 26 起写作 "26.0.1" → 取首段 26；旧格式 "6.1.1(24)" → 取括号内 24。
+COMPAT="$(sed -n 's/.*"compatibleSdkVersion"[^0-9]*[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[[:space:]]*([[:space:]]*\([0-9][0-9]*\).*/\1/p' build-profile.json5 2>/dev/null | head -1)"
+if [ -z "$COMPAT" ]; then
+  COMPAT="$(sed -n 's/.*"compatibleSdkVersion"[^0-9]*\([0-9][0-9]*\)\.[0-9].*/\1/p' build-profile.json5 2>/dev/null | head -1)"
+fi
+case "$COMPAT" in ''|*[!0-9]*) COMPAT=26 ;; esac
 
 UNSIGNED="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
 
 # ---------- 4. 构建（可选） ----------
 if [ "$SKIP_BUILD" != 1 ]; then
-  HVIGOR=""
-  if command -v hvigorw >/dev/null 2>&1; then
-    HVIGOR="hvigorw"
-  elif [ -x "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw" ]; then
-    HVIGOR="/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
-  fi
-  [ -n "$HVIGOR" ] || die "找不到 hvigorw（安装 DevEco Studio 或把 hvigor/bin 加入 PATH）"
+  HVIGOR="$FF_DEVECO_HOME/Contents/tools/hvigor/bin/hvigorw"
+  [ -x "$HVIGOR" ] || die "找不到 hvigorw（$HVIGOR）"
   say "构建未签名 HAP（hvigorw assembleHap）..."
   if ! "$HVIGOR" --mode module -p product=default -p module=entry@default assembleHap \
       --analyze=normal --parallel --incremental --no-daemon 2>&1 | tail -3; then
-    die "hvigor 构建失败"
+    die "hvigor 构建失败（工程要求 DevEco Studio 26.0.1+ / SDK API 26）"
   fi
 fi
 [ -f "$UNSIGNED" ] || die "找不到未签名产物 ${UNSIGNED}（先去掉 --skip-build 构建一次）"

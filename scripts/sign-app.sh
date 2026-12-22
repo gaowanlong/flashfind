@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# 闪搜 FlashFind · 打包并签名「本地安装」安装包 .app（鸿蒙 PC / 2in1 侧载，Developer ID）。
+#
+# 用途：生成可分发给任意鸿蒙 PC 的 .app 安装包——不绑定设备 UDID、不依赖应用市场。
+# 系统要求：HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+），用户需在
+#   设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」。
+#
+# 流程：
+#   1. DevEco Studio 26（API 26）hvigorw assembleHap 构建未签名 HAP
+#   2. hap-sign-tool sign-app 用 Developer ID 证书 + Developer ID Profile 签名 HAP
+#   3. app_packing_tool --mode installer 打包为 .app（内含 manifest.json，distributionType=developer_id）
+#   4. hap-sign-tool sign-app 对整个 .app 再签名
+#   5. verify-app 校验 HAP 与 .app 签名
+#
+# 前置材料（均放在 signing/，已被 .gitignore 排除）：
+#   signing/flashfind.p12                   本机密钥库（scripts/gen-keys.sh 生成）
+#   signing/flashfind.csr                   证书请求（上传到开发者中心申请证书）
+#   signing/credentials.txt                 密钥库/密钥密码与别名（scripts/gen-keys.sh 生成）
+#   signing/flashfind-developerid.cer       开发者中心「证书 > 新增证书」类型选 Developer ID证书 → 下载
+#   signing/flashfind-developerid.p7b       开发者中心「Profile > 添加」类型选 Developer ID → 下载
+#   申请步骤与邮件模板见 docs/developer-id-application.md 与 signing/README.md。
+#
+# 用法：
+#   scripts/sign-app.sh                     构建 + 签名，产物 dist/flashfind-<ver>-signed.app
+#   scripts/sign-app.sh --skip-build        跳过 hvigor 构建，复用现有 unsigned HAP
+#   scripts/sign-app.sh --cert a.cer --profile a.p7b --out /tmp/out.app
+#
+# 环境变量覆盖：FF_DEVECO_HOME / FF_SIGN_DIR / STORE_FILE / STORE_PWD / KEY_ALIAS / KEY_PWD /
+#               ID_CERT / ID_PROFILE / OUT
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+SKIP_BUILD=0
+OUT_OVERRIDE="${OUT:-}"
+CERT_OVERRIDE="${ID_CERT:-}"
+PROFILE_OVERRIDE="${ID_PROFILE:-}"
+
+die() { echo "错误: $*" >&2; exit 1; }
+say() { echo "==> $*"; }
+
+usage() {
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --cert) CERT_OVERRIDE="${2:-}"; shift ;;
+    --profile) PROFILE_OVERRIDE="${2:-}"; shift ;;
+    --out) OUT_OVERRIDE="${2:-}"; shift ;;
+    -h|--help) usage ;;
+    *) echo "未知参数: $1（--help 查看用法）" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+# ---------- 1. 工具链（DevEco Studio 26 / API 26） ----------
+# shellcheck source=scripts/_deveco_env.sh
+. "$ROOT/scripts/_deveco_env.sh"
+
+ff_load_deveco_env 26 || die "找不到可用的 DevEco Studio 安装（需要 26.0.1+，内含 hvigorw / SDK / toolchains）"
+API_VER="$(ff_deveco_api_version "$FF_DEVECO_HOME" 2>/dev/null || true)"
+API_VER="${API_VER:-0}"
+if [ "$API_VER" -lt 26 ]; then
+  cat >&2 <<EOF
+错误: 当前 DevEco Studio（$FF_DEVECO_HOME）的 SDK API 版本为 ${API_VER}，不满足本地安装要求。
+  本地安装 .app 需要 DevEco Studio 26.0.1+（SDK API 26，toolchains 内含支持 installer 模式的
+  app_packing_tool.jar），且工程 build-profile.json5 的 targetSdkVersion/compatibleSdkVersion
+  已设为 "26.0.1"。
+  请安装 DevEco Studio 26.0.1 或更高版本；如装在自定义位置，用 FF_DEVECO_HOME=/path/to/DevEco-Studio.app 指定。
+EOF
+  exit 1
+fi
+
+JAVA="$JAVA_HOME/bin/java"
+[ -x "$JAVA" ] || die "找不到 Java：$JAVA"
+[ -f "$SIGN_JAR" ] || die "找不到 hap-sign-tool.jar：$SIGN_JAR"
+[ -f "$PACK_JAR" ] || die "找不到 app_packing_tool.jar：$PACK_JAR"
+HVIGOR="$FF_DEVECO_HOME/Contents/tools/hvigor/bin/hvigorw"
+[ -x "$HVIGOR" ] || die "找不到 hvigorw：$HVIGOR"
+
+# ---------- 2. 签名凭据与材料 ----------
+SIGN_DIR="${FF_SIGN_DIR:-$ROOT/signing}"
+CRED="$SIGN_DIR/credentials.txt"
+STORE_FILE="${STORE_FILE:-}"
+STORE_PWD="${STORE_PWD:-}"
+KEY_ALIAS="${KEY_ALIAS:-}"
+KEY_PWD="${KEY_PWD:-}"
+
+if [ -f "$CRED" ]; then
+  while IFS='=' read -r k v || [ -n "${k:-}" ]; do
+    case "$k" in
+      ''|\#*) continue ;;
+    esac
+    case "$k" in
+      STORE_FILE) [ -z "$STORE_FILE" ] && STORE_FILE="$v" ;;
+      STORE_PWD) [ -z "$STORE_PWD" ] && STORE_PWD="$v" ;;
+      KEY_ALIAS) [ -z "$KEY_ALIAS" ] && KEY_ALIAS="$v" ;;
+      KEY_PWD) [ -z "$KEY_PWD" ] && KEY_PWD="$v" ;;
+    esac
+  done < "$CRED"
+fi
+
+STORE_FILE="${STORE_FILE:-$SIGN_DIR/flashfind.p12}"
+KEY_ALIAS="${KEY_ALIAS:-flashfind}"
+CERT="${CERT_OVERRIDE:-$SIGN_DIR/flashfind-developerid.cer}"
+PROFILE="${PROFILE_OVERRIDE:-$SIGN_DIR/flashfind-developerid.p7b}"
+
+case "$STORE_FILE" in /*) ;; *) STORE_FILE="$ROOT/$STORE_FILE" ;; esac
+case "$CERT" in /*) ;; *) CERT="$ROOT/$CERT" ;; esac
+case "$PROFILE" in /*) ;; *) PROFILE="$ROOT/$PROFILE" ;; esac
+
+if [ ! -f "$STORE_FILE" ]; then
+  cat >&2 <<EOF
+错误: 找不到密钥库 $STORE_FILE
+请先在仓库根目录运行: scripts/gen-keys.sh
+EOF
+  exit 1
+fi
+[ -n "$STORE_PWD" ] && [ -n "$KEY_PWD" ] || die "缺少密钥库/密钥密码（检查 $CRED 或设置 STORE_PWD / KEY_PWD）"
+
+if [ ! -f "$CERT" ] || [ ! -f "$PROFILE" ]; then
+  cat >&2 <<EOF
+错误: 缺少 Developer ID 证书或 Developer ID Profile
+  证书  : $CERT $( [ -f "$CERT" ] && echo '(已有)' || echo '(缺失)' )
+  Profile: $PROFILE $( [ -f "$PROFILE" ] && echo '(已有)' || echo '(缺失)' )
+
+申请步骤（一次性；权限为受限开放，需先发邮件开通）：
+  0. 用开发者账号注册邮箱发邮件到 agconnect@huawei.com，
+     标题：【Developer ID证书申请】——FlashFind 闪搜
+     正文模板见 docs/developer-id-application.md；本机已填好的草稿见 signing/developer-id-email.txt（如存在）。
+     开通后，「新增证书」的「证书类型」下拉才会出现「Developer ID证书」。
+  1. 开发者中心 → ID、证书和Profile → 证书 → 新增证书：
+     证书类型选「Developer ID证书」，上传 signing/flashfind.csr，提交后下载，
+     保存为 signing/flashfind-developerid.cer（请保留完整证书链，不要只留叶子证书）。
+  2. 开发者中心 → ID、证书和Profile → Profile → 添加：
+     应用名称选「FlashFind 闪搜」（com.longge.flashfind，支持设备含 PC/2in1），
+     Profile 名称自定义，类型选「Developer ID」，选择第 1 步的证书，提交后下载，
+     保存为 signing/flashfind-developerid.p7b。
+  3. 重新运行 scripts/sign-app.sh。
+
+详细图文步骤与常见问题见 signing/README.md。
+EOF
+  exit 2
+fi
+
+# 证书链检查：.app 签名要求证书文件为证书链（叶子 + 中间 CA）；只给叶子证书会报
+# 「ERROR 11013004 Profile cert must a cert chain」，提前提示。
+CERT_COUNT="$(grep -c -- '-----BEGIN CERTIFICATE-----' "$CERT" 2>/dev/null || true)"
+if [ "${CERT_COUNT:-0}" -lt 2 ]; then
+  echo "提示: $CERT 中只有 ${CERT_COUNT:-0} 张证书；若后面报 'Profile cert must a cert chain'，请改用开发者中心下载的完整 .cer（含证书链）。" >&2
+fi
+
+# ---------- 3. 工程元信息 ----------
+VERSION="$(sed -n 's/.*"versionName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' AppScope/app.json5 2>/dev/null | head -1)"
+VERSION="${VERSION:-0.0.0}"
+BUNDLE="$(sed -n 's/.*"bundleName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' AppScope/app.json5 2>/dev/null | head -1)"
+BUNDLE="${BUNDLE:-com.longge.flashfind}"
+
+# compatibleVersion（hap-sign-tool 的参数）是 API 级别：
+#   API 26 起 build-profile 写作 "26.0.1" → 取首段 26；旧格式 "6.1.1(24)" → 取括号内 24。
+COMPAT="$(sed -n 's/.*"compatibleSdkVersion"[^0-9]*[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[[:space:]]*([[:space:]]*\([0-9][0-9]*\).*/\1/p' build-profile.json5 2>/dev/null | head -1)"
+if [ -z "$COMPAT" ]; then
+  COMPAT="$(sed -n 's/.*"compatibleSdkVersion"[^0-9]*\([0-9][0-9]*\)\.[0-9].*/\1/p' build-profile.json5 2>/dev/null | head -1)"
+fi
+case "$COMPAT" in ''|*[!0-9]*) COMPAT=26 ;; esac
+
+UNSIGNED="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
+
+# ---------- 4. 构建未签名 HAP（可选） ----------
+if [ "$SKIP_BUILD" != 1 ]; then
+  say "构建未签名 HAP（DevEco $(basename "$FF_DEVECO_HOME") · SDK API $API_VER · release）..."
+  if ! "$HVIGOR" assembleHap --mode module -p product=default -p module=entry@default -p buildMode=release \
+      --no-daemon 2>&1 | tail -4; then
+    die "hvigor 构建失败（确认 build-profile.json5 的 SDK 版本为 \"26.0.1\" 且本机已装 DevEco Studio 26.0.1+）"
+  fi
+fi
+[ -f "$UNSIGNED" ] || die "找不到未签名产物 $UNSIGNED（先去掉 --skip-build 构建一次）"
+
+# ---------- 5. 签名 HAP → 打包 .app → 签名 .app ----------
+DIST="$ROOT/dist"
+mkdir -p "$DIST"
+OUT="${OUT_OVERRIDE:-$DIST/flashfind-$VERSION-signed.app}"
+case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
+mkdir -p "$(dirname "$OUT")"
+
+WORK="$ROOT/entry/build/app-installer"
+rm -rf "$WORK"
+mkdir -p "$WORK/stage/$BUNDLE"
+SIGNED_HAP="$WORK/stage/$BUNDLE/entry-default-signed.hap"
+UNSIGNED_APP="$WORK/flashfind-unsigned.app"
+
+say "1/4 用 Developer ID 证书签名 HAP..."
+if ! "$JAVA" -jar "$SIGN_JAR" sign-app -mode localSign \
+    -keyAlias "$KEY_ALIAS" -keyPwd "$KEY_PWD" \
+    -appCertFile "$CERT" -profileFile "$PROFILE" -profileSigned 1 \
+    -inFile "$UNSIGNED" -signAlg SHA256withECDSA \
+    -keystoreFile "$STORE_FILE" -keystorePwd "$STORE_PWD" \
+    -outFile "$SIGNED_HAP" -compatibleVersion "$COMPAT" >"$WORK/sign-hap.log" 2>&1 \
+    || ! grep -q "sign-app success" "$WORK/sign-hap.log"; then
+  echo "--- HAP 签名日志（末尾）---" >&2
+  grep -E "ERROR|Error|fail|WARN" "$WORK/sign-hap.log" | tail -8 >&2 || tail -8 "$WORK/sign-hap.log" >&2
+  die "HAP 签名失败"
+fi
+[ -f "$SIGNED_HAP" ] || die "HAP 签名命令已结束但未生成 $SIGNED_HAP"
+
+say "2/4 打包 .app（installer 模式，manifest.json 自动生成）..."
+if ! "$JAVA" -jar "$PACK_JAR" --mode installer \
+    --contents "$WORK/stage" --out-path "$UNSIGNED_APP" --force true >"$WORK/pack.log" 2>&1; then
+  echo "--- 打包日志（末尾）---" >&2
+  grep -vE "^WARNING" "$WORK/pack.log" | tail -10 >&2 || tail -10 "$WORK/pack.log" >&2
+  die "app_packing_tool 打包 .app 失败"
+fi
+[ -f "$UNSIGNED_APP" ] || die "打包命令已结束但未生成 $UNSIGNED_APP"
+
+say "3/4 签名 .app..."
+rm -f "$OUT"
+if ! "$JAVA" -jar "$SIGN_JAR" sign-app -mode localSign \
+    -keyAlias "$KEY_ALIAS" -keyPwd "$KEY_PWD" \
+    -appCertFile "$CERT" -profileFile "$PROFILE" -profileSigned 1 \
+    -inFile "$UNSIGNED_APP" -signAlg SHA256withECDSA \
+    -keystoreFile "$STORE_FILE" -keystorePwd "$STORE_PWD" \
+    -outFile "$OUT" >"$WORK/sign-app.log" 2>&1 \
+    || ! grep -q "sign-app success" "$WORK/sign-app.log"; then
+  echo "--- .app 签名日志（末尾）---" >&2
+  grep -E "ERROR|Error|fail|WARN" "$WORK/sign-app.log" | tail -8 >&2 || tail -8 "$WORK/sign-app.log" >&2
+  die ".app 签名失败"
+fi
+[ -f "$OUT" ] || die ".app 签名命令已结束但未生成 $OUT"
+
+say "4/4 校验签名..."
+if ! "$JAVA" -jar "$SIGN_JAR" verify-app -inFile "$SIGNED_HAP" \
+    -outCertChain "$WORK/v-hap-cert.cer" -outProfile "$WORK/v-hap-profile.p7b" >"$WORK/verify-hap.log" 2>&1 \
+    || ! grep -q "verify-app success" "$WORK/verify-hap.log"; then
+  grep -E "ERROR|fail" "$WORK/verify-hap.log" | tail -6 >&2 || true
+  die "HAP 签名校验失败"
+fi
+if ! "$JAVA" -jar "$SIGN_JAR" verify-app -inFile "$OUT" \
+    -outCertChain "$WORK/v-app-cert.cer" -outProfile "$WORK/v-app-profile.p7b" >"$WORK/verify-app.log" 2>&1 \
+    || ! grep -q "verify-app success" "$WORK/verify-app.log"; then
+  grep -E "ERROR|fail" "$WORK/verify-app.log" | tail -6 >&2 || true
+  die ".app 签名校验失败"
+fi
+say "HAP 与 .app 签名校验均通过"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA="$(sha256sum "$OUT" | awk '{print $1}')"
+else
+  SHA="$(shasum -a 256 "$OUT" | awk '{print $1}')"
+fi
+SIZE="$(ls -lh "$OUT" | awk '{print $5}')"
+
+cat <<EOF
+
+本地安装包已生成:
+  文件    : $OUT
+  大小    : $SIZE
+  SHA-256 : $SHA
+
+分发与安装（给鸿蒙 PC 用户）:
+  1. 系统需 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+），并将华为应用市场更新到最新版；
+  2. 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」；
+  3. 把 .app 传到鸿蒙 PC 后双击安装（系统会校验 Developer ID 签名与完整性）。
+
+注意: 使用 Developer ID 证书/Profile 签名的包不允许提交上架华为应用市场；
+      请勿分发 signing/ 下的 .p12、credentials.txt、.cer、.p7b（分别含私钥/密码/证书链/Profile）。
+EOF

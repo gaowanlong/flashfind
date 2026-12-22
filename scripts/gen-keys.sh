@@ -32,27 +32,13 @@ if [ -f "$P12" ] && [ "$FORCE" != 1 ]; then
   exit 1
 fi
 
-JAR="${FF_HAP_SIGN_TOOL:-}"
-if [ -z "$JAR" ]; then
-  for c in \
-    "${DEVECO_SDK_HOME:-}/default/openharmony/toolchains/lib/hap-sign-tool.jar" \
-    "${DEVECO_SDK_HOME:-}/openharmony/toolchains/lib/hap-sign-tool.jar" \
-    "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar"; do
-    if [ -n "$c" ] && [ -f "$c" ]; then JAR="$c"; break; fi
-  done
-fi
-[ -n "$JAR" ] && [ -f "$JAR" ] || { echo "错误: 找不到 hap-sign-tool.jar（设置 DEVECO_SDK_HOME 或 FF_HAP_SIGN_TOOL）" >&2; exit 1; }
-
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
-  JAVA="$JAVA_HOME/bin/java"
-elif [ -x "/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home/bin/java" ]; then
-  JAVA="/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home/bin/java"
-elif command -v java >/dev/null 2>&1; then
-  JAVA="$(command -v java)"
-else
-  echo "错误: 找不到 Java（安装 DevEco Studio 或设置 JAVA_HOME）" >&2
-  exit 1
-fi
+# shellcheck source=scripts/_deveco_env.sh
+. "$ROOT/scripts/_deveco_env.sh"
+ff_load_deveco_env 26 || ff_load_deveco_env 0 || { echo "错误: 找不到 DevEco Studio（安装 DevEco Studio 26.0.1+ 或用 FF_DEVECO_HOME 指定）" >&2; exit 1; }
+JAR="${FF_HAP_SIGN_TOOL:-$SIGN_JAR}"
+[ -f "$JAR" ] || { echo "错误: 找不到 hap-sign-tool.jar（设置 FF_DEVECO_HOME 或 FF_HAP_SIGN_TOOL）" >&2; exit 1; }
+JAVA="$JAVA_HOME/bin/java"
+[ -x "$JAVA" ] || { echo "错误: 找不到 Java（安装 DevEco Studio 26.0.1+ 或用 FF_DEVECO_HOME 指定）" >&2; exit 1; }
 
 rand_hex() {
   if command -v openssl >/dev/null 2>&1; then

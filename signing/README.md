@@ -9,6 +9,9 @@
 | `credentials.txt` | `scripts/gen-keys.sh` 写入的密钥库/密钥密码与别名 | 否（密码） |
 | `flashfind.cer` | AGC「证书管理」上传 `.csr` 后下载的**调试证书**（含证书链，3 张） | 否 |
 | `flashfind.p7b` | AGC「HAP Provision Profile 管理」申请的**调试 Profile** | 否（含设备 UDID 列表） |
+| `flashfind-developerid.cer` | 开发者中心「证书 → 新增证书」类型选 **Developer ID证书** → 上传 `flashfind.csr` → 下载（含证书链） | 否 |
+| `flashfind-developerid.p7b` | 开发者中心「Profile → 添加」类型选 **Developer ID** → 选上面的证书 → 下载 | 否 |
+| `developer-id-email.txt` | 本机按模板填好的 Developer ID 权限申请邮件草稿（发到 `agconnect@huawei.com`） | 否（含个人信息） |
 
 为什么这些文件不能提交：`.p12` 与密码一旦公开，任何人都能以你的开发者身份给
 `com.longge.flashfind` 签名；`.p7b` 则暴露设备 UDID 白名单。
@@ -33,9 +36,29 @@
 > 覆盖 `signing/flashfind.p7b`，再执行 `scripts/sign-hap.sh --install`。一个调试 Profile
 > 最多可绑定 100 台设备。
 
+## 本地安装 .app（Developer ID，给任意鸿蒙 PC 用）
+
+不绑定 UDID、不依赖应用市场的 `.app` 分发路线。完整步骤与 FAQ 见 `docs/developer-id-application.md`，这里是最短路径：
+
+1. **开通权限**：用开发者账号注册邮箱向 `agconnect@huawei.com` 发邮件（标题
+   `【Developer ID证书申请】——FlashFind 闪搜`，正文模板见 `docs/developer-id-application.md`，
+   本机填好的草稿在 `signing/developer-id-email.txt`）。开通后「新增证书」的证书类型才会出现
+   **Developer ID证书**。
+2. **申请证书**：开发者中心「ID、证书和Profile → 证书 → 新增证书」→ 类型 **Developer ID证书** →
+   上传 `signing/flashfind.csr` → 下载保存为 `signing/flashfind-developerid.cer`（保留完整证书链）。
+3. **申请 Profile**：开发者中心「ID、证书和Profile → Profile → 添加」→ 应用选
+   **FlashFind 闪搜**（支持设备含 PC/2in1）→ 类型 **Developer ID** → 选第 2 步的证书 → 下载保存为
+   `signing/flashfind-developerid.p7b`。
+4. 运行 `scripts/sign-app.sh` → 产物 `dist/flashfind-1.0.0-signed.app`（脚本会自动构建 API 26 HAP、
+   依次签 HAP、打 `.app`、签 `.app`、校验）。
+
+前提：已安装 DevEco Studio 26.0.1+（SDK API 26，`app_packing_tool.jar` 支持 `--mode installer`）；
+`build-profile.json5` 的 `targetSdkVersion` / `compatibleSdkVersion` 为 `"26.0.1"`（不是 `"26.0.1(26)"`）；
+`entry/src/main/module.json5` 的 `deviceTypes` 为 `["2in1"]`。
+
 ## 安全约定
 
-- `signing/credentials.txt` 权限为 `600`，只在个人设备上保存，不要贴进 issue、聊天记录或日志。
-- 公开分发给别人的只能是**签名后的 HAP**（`dist/flashfind-<version>-signed.hap`）或**未签名 HAP**，
-  永远不要分发 `.p12`、`credentials.txt`。
+- `signing/` 下的密钥库、`credentials.txt`、证书请求、邮件草稿权限请保持 `600`，不要贴进 issue、聊天记录或日志。
+- 公开分发给别人的只能是**签名后的 `.app` / HAP**（`dist/flashfind-<version>-signed.app`、`dist/flashfind-<version>-signed.hap`）
+  或**未签名 HAP**；永远不要分发 `.p12`、`credentials.txt`、`.cer`、`.p7b`。
 - 若怀疑私钥泄露：在 AGC 废除该调试证书，重新执行 `scripts/gen-keys.sh --force` 并重新申请证书与 Profile。
