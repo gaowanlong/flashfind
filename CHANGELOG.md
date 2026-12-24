@@ -47,7 +47,7 @@
 
 - 新增 `scripts/sign-app.sh`：构建未签名 HAP → 用 Developer ID 证书与 Developer ID Profile 签名 HAP → `app_packing_tool`（installer 模式）打包 `.app` → 对 `.app` 再签名 → `verify-app` 双重校验，产物 `dist/flashfind-1.0.0-signed.app`（`distributionType: developer_id`，`minAPIVersion: 260001026`）
 - 新增 `scripts/_deveco_env.sh`：自动定位 DevEco Studio 或官方 Command Line Tools（优先 API ≥ 26）并导出工具链环境（含统一入口 `HVIGOR`）
-- 新增 `.github/workflows/release.yml`：推送 `v*` tag（或手动触发）时在 GitHub Actions（`ubuntu-latest` + JDK 21）下载并 SHA-256 校验官方 **Command Line Tools for HarmonyOS 26.0.1.450（Linux x64）**，导入仓库 Secrets 中的签名材料，执行 `scripts/sign-app.sh` 构建并签名 `.app`，`verify-app` 校验通过后发布 GitHub Release（`flashfind-<ver>-signed.app`、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`）
+- 新增 `.github/workflows/release.yml`：推送 `v*` tag（或手动触发）时在 GitHub Actions（`ubuntu-latest` + JDK 21）下载并 SHA-256 校验官方 **Command Line Tools for HarmonyOS 26.0.1.450（Linux x64）**，导入仓库 Secrets 中的签名材料，执行 `scripts/sign-app.sh` 构建并签名 `.app`，`verify-app` 校验通过后发布 GitHub Release（`flashfind-<ver>-signed.app.zip`（内含签名 `.app`，GitHub 不接受 `.app` 扩展名附件）、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`），并在 Release 说明末尾追加构建信息、校验和与解压后 `.app` 的 SHA-256
 - `scripts/sign-app.sh` 构建输出写入工程根目录 `hvigor-build.log`（失败时打印末尾 40 行）；`scripts/run-core-tests.mjs` 支持从 Command Line Tools 查找 TypeScript
 - `scripts/sign-hap.sh`、`scripts/gen-keys.sh`、`scripts/release.sh` 接入该工具链辅助脚本；`release.sh` 有 Developer ID 材料时一并整理 `.app` 与 `SHA256SUMS`
 - 新增 `docs/developer-id-application.md`（Developer ID 证书 / Profile 申请全流程与邮件模板）与 `signing/README.md`

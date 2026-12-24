@@ -526,7 +526,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 3. 运行 `node scripts/run-core-tests.mjs`（21 项核心逻辑单测）；
 4. 从仓库 Secrets 写出 `signing/flashfind.p12`、`signing/flashfind-developerid.cer`、`signing/flashfind-developerid.p7b`、`signing/credentials.txt`（权限 600，日志不打印内容）；
 5. 运行 `./scripts/sign-app.sh`：编译 release HAP → 签名 HAP → 打包 `.app`（`--mode installer`）→ 签名 `.app` → `verify-app` 双重校验；
-6. 生成 `SHA256SUMS`，上传 workflow artifact；若由 tag 触发，则创建 Release，附件为 `flashfind-<ver>-signed.app`、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`，并把本次构建信息与实际校验和追加到 Release 说明末尾。
+6. 生成 `SHA256SUMS`，上传 workflow artifact；若由 tag 触发，则创建 Release，附件为 `flashfind-<ver>-signed.app.zip`（内含签名 `.app`；GitHub Release 不允许 `.app` 扩展名附件，故原样 zip 封装）、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`，并把本次构建信息、实际校验和与解压后 `.app` 的 SHA-256 追加到 Release 说明末尾。
 
 **一次性配置仓库 Secrets**（Settings → Secrets and variables → Actions → New repository secret；本机值来自 `signing/`，该目录不入库）：
 
@@ -547,7 +547,7 @@ gh release view v1.0.0                      # 查看附件与 URL
 gh run watch                                # 或实时查看本次 Actions 日志
 ```
 
-- **附件策略**：`*-signed.app` 面向鸿蒙 PC 用户（方案 D，开启「允许来自非应用市场的应用」后双击安装）；`*-unsigned.hap` 面向模拟器 / 自助签名（方案 A）；发布说明写明各产物适用系统版本。`SHA256SUMS` 随附件发布，并同步写入 Release 说明末尾。
+- **附件策略**：`*-signed.app.zip`（解压得 `*-signed.app`）面向鸿蒙 PC 用户（方案 D，开启「允许来自非应用市场的应用」后双击安装）；`*-unsigned.hap` 面向模拟器 / 自助签名（方案 A）；发布说明写明各产物适用系统版本。`SHA256SUMS` 随附件发布，并同步写入 Release 说明末尾（另附解压后 `.app` 的 SHA-256）。GitHub Release 不接受 `.app` 扩展名附件（`HTTP 422: name has a file extension that is not allowed`），因此签名安装包始终以 zip 形式作为 Release 附件，本地产出的原始 `.app` 用于自测与归档。
 - **工具链直链维护**：`CLT_URL_DEFAULT` 是华为下载中心 CDN 的长效签名直链（约 10 年有效），工作流用 `CLT_SHA256` / `CLT_SIZE` 强校验；若日后返回 403/404，到华为下载中心复制 Linux(x86) 新链接写入仓库 Variable `CLT_LINUX_X64_URL`（优先于默认值），升级版本时同步更新 `CLT_VERSION` / `CLT_SHA256` / `CLT_SIZE`。
 - **安全须知**：签名私钥只应放在仓库 Secrets。Secrets 不会传给 Fork 仓库的 PR，但**任何能向本仓库推送代码或修改工作流的人都可能读取它们**——请保持仓库归个人所有、不要给他人 write 权限，并开启分支保护。`.p12`、`credentials.txt`、`.cer`、`.p7b` 仍被 `.gitignore` 排除，**绝不入库**；一旦泄露，立即在开发者中心吊销 Developer ID 证书、重建密钥并重新申请证书与 Profile。
 - **本地等价命令**（不走 CI）：
@@ -577,6 +577,6 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 双击 `flashfind-1.0.0-signed.app` 安装。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载 `flashfind-1.0.0-signed.app.zip` 解压得到 `flashfind-1.0.0-signed.app` → 双击安装。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。

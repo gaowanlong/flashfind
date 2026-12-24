@@ -8,9 +8,9 @@
 
 | 文件 | 适用对象 | 说明 |
 | --- | --- | --- |
-| `flashfind-1.0.0-signed.app` | **鸿蒙 PC / 2in1 用户（推荐）** | 已用 Developer ID 证书 + Developer ID Profile 签名，不绑定设备 UDID，可本地安装 |
+| `flashfind-1.0.0-signed.app.zip` | **鸿蒙 PC / 2in1 用户（推荐）** | 内含 `flashfind-1.0.0-signed.app`：已用 Developer ID 证书 + Developer ID Profile 签名，不绑定设备 UDID，可本地安装。GitHub Release 不允许上传 `.app` 扩展名附件，故以 zip 原样封装，**下载后解压即得 `.app`**（`.app` 本身是安装包，不要再解压它） |
 | `flashfind-1.0.0-unsigned.hap` | 模拟器 / 开发者 | 只能直接装模拟器（模拟器不校验签名）；真机可用 DevEco Studio 26 打开工程自动签名 |
-| `SHA256SUMS` | 校验用 | 以上文件的 SHA-256 |
+| `SHA256SUMS` | 校验用 | 以上两个附件的 SHA-256 |
 
 本 Release 的附件由 **GitHub Actions 在 Linux 构建机上重新编译并签名**（推送 `v1.0.0` tag 触发，见 [`.github/workflows/release.yml`](https://github.com/gaowanlong/flashfind/blob/main/.github/workflows/release.yml)）。实际 SHA-256 以附件 `SHA256SUMS` 为准，发布页末尾的「本次构建」一节会自动附上；下面为校验命令：
 
@@ -26,7 +26,7 @@ shasum -a 256 -c SHA256SUMS    # macOS
 
 1. 系统要求：**HarmonyOS 7.0.0.130 SP9 及以上**（API 26.0.1+），并将「华为应用市场」更新到最新版。
 2. 打开安装开关：**设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」**。
-3. 把 `flashfind-1.0.0-signed.app` 传到电脑后**双击安装**，系统会校验 Developer ID 签名与安装包完整性。
+3. 下载 `flashfind-1.0.0-signed.app.zip` 并解压，得到 `flashfind-1.0.0-signed.app`，**双击安装**，系统会校验 Developer ID 签名与安装包完整性。
 4. 打开「闪搜 FlashFind」，在左侧栏通过系统文件夹选择器授权要建立索引的目录，等待首次扫描完成即可搜索。
 
 > 说明：用 Developer ID 签名的应用不允许提交上架华为应用市场；本应用以 `.app` 安装包形式通过 GitHub Release 分发。

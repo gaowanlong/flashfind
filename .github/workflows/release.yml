@@ -148,11 +148,17 @@ jobs:
           [ -n "$VERSION" ] || { echo "无法从 AppScope/app.json5 读取 versionName" >&2; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           cp entry/build/default/outputs/default/entry-default-unsigned.hap "dist/flashfind-${VERSION}-unsigned.hap"
+          # GitHub Release 不接受 .app 扩展名的附件（HTTP 422: name has a file extension that is not allowed），
+          # 因此把签名后的 .app 原样封装进 zip 附件：用户下载解压即得 flashfind-<ver>-signed.app，双击安装。
+          command -v zip >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq zip; }
+          rm -f "dist/flashfind-${VERSION}-signed.app.zip"
+          ( cd dist && zip -q -0 "flashfind-${VERSION}-signed.app.zip" "flashfind-${VERSION}-signed.app" )
           (
             cd dist
-            sha256sum "flashfind-${VERSION}-signed.app" "flashfind-${VERSION}-unsigned.hap" > SHA256SUMS
+            sha256sum "flashfind-${VERSION}-signed.app.zip" "flashfind-${VERSION}-unsigned.hap" > SHA256SUMS
             cat SHA256SUMS
             sha256sum -c SHA256SUMS
+            echo "SIGNED_APP_SHA=$(sha256sum "flashfind-${VERSION}-signed.app" | awk '{print $1}')" >> "$GITHUB_ENV"
           )
           ls -lh dist
 
@@ -164,6 +170,7 @@ jobs:
           retention-days: 14
           path: |
             dist/flashfind-${{ env.VERSION }}-signed.app
+            dist/flashfind-${{ env.VERSION }}-signed.app.zip
             dist/flashfind-${{ env.VERSION }}-unsigned.hap
             dist/SHA256SUMS
 
@@ -194,6 +201,8 @@ jobs:
             echo '```text'
             cat dist/SHA256SUMS
             echo '```'
+            echo ""
+            echo "> GitHub Release 不接受 \`.app\` 扩展名的附件，因此签名安装包以 \`flashfind-${VERSION}-signed.app.zip\` 封装分发：下载解压后得到 \`flashfind-${VERSION}-signed.app\`（解压后 SHA-256：\`${SIGNED_APP_SHA}\`），双击即可安装。"
           } >> "$OUT"
           echo "===== Release 说明 ====="
           cat "$OUT"
@@ -205,7 +214,7 @@ jobs:
         run: |
           set -euo pipefail
           ASSETS=(
-            "dist/flashfind-${VERSION}-signed.app"
+            "dist/flashfind-${VERSION}-signed.app.zip"
             "dist/flashfind-${VERSION}-unsigned.hap"
             "dist/SHA256SUMS"
           )
