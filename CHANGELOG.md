@@ -3,6 +3,19 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每个版本的条目即 GitHub Release 说明的来源
 （发布说明文件见 `docs/release-notes-v<版本>.md`）。
 
+## [1.2.0] - 2026-12-24
+
+### 新增
+
+**复制文件到剪贴板（可直接粘贴发送）**
+
+- 新增 `FileActions.copyFile`：先 `fileIo.accessSync` 确认文件仍存在且可访问（索引过期时给出明确提示），再通过 `PermissionService.toOpenableUri` 生成文件 URI（公共目录 `file://docs/storage/...`，沙箱 `file://<bundle>/...`），以 `pasteboard.MIMETYPE_TEXT_URI` 写入系统剪贴板；剪贴板只保存 URI 引用，不复制文件内容、不产生副本
+- 系统在粘贴应用读取剪贴板时，依据复制方对该 URI 的读授权（闪搜经 Picker 持久化授权持有）临时授予读权限，接收方（聊天窗口、文件管理器等）可直接读取原文件并发送或粘贴
+- 详情面板新增「复制文件」按钮（强调色，与「复制路径」「复制文件名」并排；文件夹显示「复制文件夹」）
+- 结果行右键菜单新增「复制文件」「复制文件名」，「复制完整路径」快捷键提示更新为 `Ctrl + Shift + C`
+- 快捷键调整：`Ctrl + C` 复制选中文件 / 文件夹本身，`Ctrl + Shift + C` 复制完整路径；空状态快捷键提示与详情面板图标按钮同步更新
+- 复制成功 toast 提示「已复制文件「名称」，可粘贴发送」；文件不存在、无权限、剪贴板不可用均给出具体原因
+
 ## [1.1.0] - 2026-12-24
 
 ### 新增
@@ -86,5 +99,6 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
+[1.2.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.2.0
 [1.1.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.0.0

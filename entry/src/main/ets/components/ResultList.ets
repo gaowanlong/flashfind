@@ -32,6 +32,10 @@ export struct ResultList {
   };
   onCopyPath: (rec: FileRecord) => void = () => {
   };
+  onCopyName: (rec: FileRecord) => void = () => {
+  };
+  onCopyFile: (rec: FileRecord) => void = () => {
+  };
   onSortClick: (sortBy: SortBy) => void = () => {
   };
   private dataSource: FileDataSource = new FileDataSource();
@@ -137,7 +141,9 @@ export struct ResultList {
               onSelect: this.onSelect,
               onOpen: this.onOpen,
               onReveal: this.onReveal,
-              onCopyPath: this.onCopyPath
+              onCopyPath: this.onCopyPath,
+              onCopyName: this.onCopyName,
+              onCopyFile: this.onCopyFile
             })
           }
         }, (hit: SearchHit) => hit.record.path)

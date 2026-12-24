@@ -1,5 +1,6 @@
 import { common, OpenLinkOptions, Want, wantConstant } from '@kit.AbilityKit';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { FileKind, FileRecord } from '../core/Models';
 import { PermissionService } from './PermissionService';
 
@@ -203,6 +204,40 @@ export class FileActions {
       const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
       await pasteboard.getSystemPasteboard().setData(data);
       return new ActionResult(true);
+    } catch (error) {
+      const err: BusinessError = error as BusinessError;
+      return new ActionResult(false, '复制失败：' + (err.message ? err.message : '剪贴板不可用'));
+    }
+  }
+
+  /**
+   * 复制文件本身到系统剪贴板（可粘贴到聊天窗口发送，或在文件管理器中粘贴）。
+   * ------------------------------------------------------------------
+   * 剪贴板里放的是文件的 URI（file://docs/... 或沙箱 file://<bundle>/...），不是文本：
+   *   - 写入后系统在保存剪贴板时校验复制方对该 URI 的读权限（闪搜经 Picker 持久化授权，
+   *     索引范围内的文件均满足），并记录授权标记；
+   *   - 其他应用读取剪贴板时，系统按该标记临时授予它读取此 URI 的权限，
+   *     接收方据此读取文件内容，因此无需把文件字节塞进剪贴板，也无需搬运大文件；
+   *   - 文件仍留在原位置，不产生副本。
+   * 写入前先用 accessSync 确认文件仍存在且当前可访问，避免索引过期导致粘贴方拿到失效 URI。
+   */
+  static async copyFile(rec: FileRecord): Promise<ActionResult> {
+    let accessible: boolean = false;
+    try {
+      accessible = fileIo.accessSync(rec.path);
+    } catch (error) {
+      const err: BusinessError = error as BusinessError;
+      return new ActionResult(false, '无法访问「' + rec.name + '」：' +
+        (err.message ? err.message : '权限不足或文件已被移动'));
+    }
+    if (!accessible) {
+      return new ActionResult(false, '文件已不存在，请按 F5 更新索引后重试');
+    }
+    try {
+      const uri: string = PermissionService.toOpenableUri(rec.path);
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_URI, uri);
+      await pasteboard.getSystemPasteboard().setData(data);
+      return new ActionResult(true, uri);
     } catch (error) {
       const err: BusinessError = error as BusinessError;
       return new ActionResult(false, '复制失败：' + (err.message ? err.message : '剪贴板不可用'));

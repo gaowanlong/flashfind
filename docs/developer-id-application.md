@@ -83,7 +83,7 @@ APP ID：<应用 APP ID，开发者中心 → ID、证书和Profile → APP ID �
 ./scripts/sign-app.sh --help
 ```
 
-产物：`dist/flashfind-<version>-signed.app`（当前为 `flashfind-1.1.0-signed.app`），同时打印 SHA-256。
+产物：`dist/flashfind-<version>-signed.app`（当前为 `flashfind-1.2.0-signed.app`），同时打印 SHA-256。
 
 脚本内部做的事（与官方「编译 APP(s)」目标一致，但当前 DevEco 26.0.1 的 hvigor 6.26.22 尚未接受
 `build-profile.json5` 的 `packOptions.installerMode` 字段，故由脚本直接调用同一套 SDK 工具完成）：
@@ -100,7 +100,7 @@ APP ID：<应用 APP ID，开发者中心 → ID、证书和Profile → APP ID �
      "apps": [{
        "bundleName": "com.longge.flashfind",
        "versionCode": 1000000,
-       "versionName": "1.1.0",
+       "versionName": "1.2.0",
        "minAPIVersion": 260001026,
        "path": "Contents/com.longge.flashfind",
        "coreApp": true
@@ -117,7 +117,7 @@ APP ID：<应用 APP ID，开发者中心 → ID、证书和Profile → APP ID �
 
 - **系统要求**：HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+），并将华为应用市场更新到最新版。
 - **开启开关**：设置 → 隐私和安全 → 高级 → 打开「**允许来自非应用市场的应用**」。
-- **安装**：把 `flashfind-1.1.0-signed.app` 传到鸿蒙 PC，双击安装。
+- **安装**：把 `flashfind-1.2.0-signed.app` 传到鸿蒙 PC，双击安装。
 - **限制**：Developer ID 签名的包**不允许提交上架华为应用市场**；证书每账号最多 5 个，Profile 每应用最多 100 个。
 - 公开分发的只有 `dist/` 下的 `.app` / `.hap` 与 `SHA256SUMS`；`signing/` 下的 `.p12`、`credentials.txt`、`.cer`、`.p7b` 一律不外传、不入库（已被 `.gitignore` 排除）。
 

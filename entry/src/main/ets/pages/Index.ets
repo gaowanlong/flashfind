@@ -396,6 +396,19 @@ struct Index {
     }
   }
 
+  private async copyFile(rec: FileRecord): Promise<void> {
+    try {
+      const res: ActionResult = await FileActions.copyFile(rec);
+      if (res.ok) {
+        this.toast((rec.isDir ? '已复制文件夹「' : '已复制文件「') + rec.name + '」，可粘贴发送');
+      } else {
+        this.toast(res.message);
+      }
+    } catch (error) {
+      this.toast('复制失败：剪贴板不可用');
+    }
+  }
+
   private async copyPath(rec: FileRecord): Promise<void> {
     try {
       const res: ActionResult = await FileActions.copyText(rec.path);
@@ -526,7 +539,12 @@ struct Index {
     if (ctrl && code === KeyCode.KEYCODE_C) {
       const current: FileRecord | null = this.selected;
       if (current !== null) {
-        this.copyPath(current);
+        // Ctrl+C 复制文件本身（可粘贴发送）；Ctrl+Shift+C 复制完整路径
+        if (shift) {
+          this.copyPath(current);
+        } else {
+          this.copyFile(current);
+        }
         return true;
       }
       return false;
@@ -1195,6 +1213,12 @@ struct Index {
                 onCopyPath: (rec: FileRecord) => {
                   this.copyPath(rec);
                 },
+                onCopyName: (rec: FileRecord) => {
+                  this.copyName(rec);
+                },
+                onCopyFile: (rec: FileRecord) => {
+                  this.copyFile(rec);
+                },
                 onSortClick: (column: SortBy) => {
                   this.pickSort(column);
                 }
@@ -1244,6 +1268,9 @@ struct Index {
           },
           onReveal: (rec: FileRecord) => {
             this.revealRecord(rec);
+          },
+          onCopyFile: (rec: FileRecord) => {
+            this.copyFile(rec);
           },
           onCopyPath: (rec: FileRecord) => {
             this.copyPath(rec);

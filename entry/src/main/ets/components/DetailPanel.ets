@@ -52,7 +52,8 @@ const SHORTCUTS: Shortcut[] = [
   new Shortcut('↑ / ↓', '切换选中项'),
   new Shortcut('Enter', '打开文件'),
   new Shortcut('Ctrl Enter', '在文件管理器中显示'),
-  new Shortcut('Ctrl C', '复制完整路径'),
+  new Shortcut('Ctrl C', '复制文件（可直接粘贴发送）'),
+  new Shortcut('Ctrl Shift C', '复制完整路径'),
   new Shortcut('Esc', '清空搜索 / 取消选中'),
   new Shortcut('F5', '增量刷新索引'),
   new Shortcut('Shift F5', '完整重建索引')
@@ -73,6 +74,8 @@ export struct DetailPanel {
   onOpen: (rec: FileRecord) => void = () => {
   };
   onReveal: (rec: FileRecord) => void = () => {
+  };
+  onCopyFile: (rec: FileRecord) => void = () => {
   };
   onCopyPath: (rec: FileRecord) => void = () => {
   };
@@ -219,16 +222,40 @@ export struct DetailPanel {
             Image($r('app.media.ic_copy'))
               .width(13)
               .height(13)
+              .fillColor(C_ACCENT)
+              .margin({ right: 5 })
+            Text(rec.isDir ? '复制文件夹' : '复制文件')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(C_ACCENT)
+              .maxLines(1)
+          }
+          .height(32)
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(C_ACCENT_SOFT)
+          .onClick(() => {
+            this.onCopyFile(rec);
+          })
+
+          Row() {
+            Image($r('app.media.ic_copy'))
+              .width(13)
+              .height(13)
               .fillColor(C_TEXT_3)
               .margin({ right: 5 })
             Text('复制路径')
               .fontSize(12.5)
               .fontColor(C_TEXT_2)
+              .maxLines(1)
           }
-          .height(30)
-          .padding({ left: 8, right: 8 })
+          .height(32)
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
           .borderRadius(8)
           .backgroundColor(C_HOVER)
+          .margin({ left: 8 })
           .onClick(() => {
             this.onCopyPath(rec);
           })
@@ -242,9 +269,11 @@ export struct DetailPanel {
             Text('复制文件名')
               .fontSize(12.5)
               .fontColor(C_TEXT_2)
+              .maxLines(1)
           }
-          .height(30)
-          .padding({ left: 8, right: 8 })
+          .height(32)
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
           .borderRadius(8)
           .backgroundColor(C_HOVER)
           .margin({ left: 8 })
@@ -288,7 +317,7 @@ export struct DetailPanel {
             .height(13)
             .fillColor(C_TEXT_4)
             .margin({ right: 5 })
-          Text('文件保留在原位置，闪搜只建立索引，不移动也不修改文件。')
+          Text('文件保留在原位置，闪搜只建立索引，不移动也不修改文件；复制文件后可直接粘贴到聊天窗口发送。')
             .fontSize(11.5)
             .fontColor(C_TEXT_3)
             .lineHeight(17)
@@ -336,7 +365,7 @@ export struct DetailPanel {
             .fontWeight(FontWeight.Medium)
             .fontColor(C_TEXT)
             .margin({ top: 14 })
-          Text('双击或按 Enter 打开；Ctrl + Enter 可在文件管理器中显示。')
+          Text('双击或按 Enter 打开；按 Ctrl + C 复制文件，可直接粘贴发送。')
             .fontSize(12)
             .fontColor(C_TEXT_3)
             .lineHeight(18)

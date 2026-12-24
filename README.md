@@ -21,7 +21,7 @@
 | 查询语法 | 普通词、引号短语、`-否定`、`name:`、`path:`、`ext:`、`kind:`、`size:`、`date:`、`after:`、`before:`；非法值降级为普通词并在界面提示 |
 | 筛选 | 类型（文件夹/文档/图片/视频/音频/压缩包/代码/应用/其他）、修改时间（今天/近 7 天/近 30 天/今年）、大小（<1MB / 1–100MB / 100MB–1GB / >1GB）、索引位置 |
 | 排序 | 相关度、名称、修改时间、大小、类型；表头与下拉均可切换，重复点选切换升降序 |
-| 结果操作 | 双击或 `Enter` 打开文件（扩展名 MIME 映射 80+；文件夹交给文件管理器）、在文件管理器中定位、复制完整路径、复制文件名、右键菜单 |
+| 结果操作 | 双击或 `Enter` 打开文件（扩展名 MIME 映射 80+；文件夹交给文件管理器）、在文件管理器中定位、**复制文件**（剪贴板写入文件 URI，可直接粘贴到聊天窗口发送或在文件夹粘贴）、复制完整路径、复制文件名、右键菜单 |
 | 排除规则 | 内置 `.git`、`node_modules`、`__pycache__`、`$RECYCLE.BIN` 等；支持目录名（任意层级同名）、绝对路径前缀、含 `/` 的相对路径片段；可增删，删除后自动全量重扫 |
 | 异常与提示 | 授权失效/仅会话有效/目录不可访问横幅、缓存损坏隔离并回退、索引写入失败提示、单目录 I/O 异常逐条登记、查询语法纠错提示、空状态引导 |
 | 桌面交互 | 侧栏索引范围 + 结果列表 + 右侧详情三栏；`LazyForEach` 虚拟列表；全键盘导航（见下表）；完整鼠标单击/双击/右键 |
@@ -35,7 +35,8 @@
 | `↑ / ↓` | 切换选中结果（列表自动滚动到可见） |
 | `Enter` | 打开选中文件 / 文件夹；无选中时选中第一项 |
 | `Ctrl + Enter` | 在文件管理器中显示 |
-| `Ctrl + C` | 复制选中项完整路径 |
+| `Ctrl + C` | 复制选中文件 / 文件夹本身到剪贴板（可直接粘贴到聊天窗口发送） |
+| `Ctrl + Shift + C` | 复制选中项完整路径 |
 | `Esc` | 关闭设置 → 清空搜索 → 取消选中 |
 | `F5` | 增量刷新索引（当前限定某个位置时只刷新该位置） |
 | `Shift + F5` | 完整重建索引 |
@@ -88,7 +89,7 @@ FlashFind/
             │   ├── FileSystemScanner.ets  # 文件树增量扫描器（lstat 分块、快照、删除/异常收集）
             │   ├── Persistence.ets        # 索引快照原子写入、加载校验、损坏隔离
             │   ├── IndexService.ets       # 应用层编排：根目录、排除、扫描串行化、异常、搜索入口
-            │   ├── FileActions.ets        # 打开（MIME 映射 + 重试 + 回退定位）/ 文件管理器定位 / 剪贴板复制
+            │   ├── FileActions.ets        # 打开（MIME 映射 + 重试 + 回退定位）/ 文件管理器定位 / 剪贴板复制（文件 URI、文本）
             │   └── AppearanceService.ets   # 外观偏好持久化与系统 ColorMode 切换（跟随系统/浅色/深色）
             ├── components/
             │   ├── Sidebar.ets         # 左侧：品牌、索引范围列表、添加按钮、设置/刷新、健康卡片
@@ -148,7 +149,7 @@ FlashFind/
 | `services/IndexService.ets` | 持有索引、根目录、排除规则、目录快照、异常列表；提供 `init/addRoot/reauthorizeRoot/removeRoot/scanRoot/canScanIncremental/addExclude/removeExclude/clearIssues/search` 等；扫描串行化、去重异常、上限 80 条 | 所有写操作后 `persist()`；UI 只读副本 |
 | `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色 | 组件禁止硬编码颜色；颜色值在 `resources/base`（浅色）与 `resources/dark`（深色）中定义，随颜色模式自动切换 |
 | `services/AppearanceService.ets` | 外观偏好读写（Preferences）、`ColorMode` 映射、`apply`（`ApplicationContext.setColorMode`） | 取值与 `ConfigurationConstant.ColorMode` 一致：`-1` 跟随系统 / `1` 浅色 / `0` 深色 |
-| `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`，80+ 扩展名 MIME 映射；带 `type` 失败后不带 `type` 重试，仍失败回退文件管理器并提示）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyText`（系统剪贴板） | 统一返回 `ActionResult(ok, message)`；`open` 失败不会静默 |
+| `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`，80+ 扩展名 MIME 映射；带 `type` 失败后不带 `type` 重试，仍失败回退文件管理器并提示）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyFile`（`accessSync` 校验存在/可访问 → `MIMETYPE_TEXT_URI` 写入文件 URI，供其他应用粘贴读取）、`copyText`（系统剪贴板文本） | 统一返回 `ActionResult(ok, message)`；`open` / `copyFile` 失败不会静默 |
 | `pages/Index.ets` | 页面状态机：初始化、防抖搜索、扫描调度、权限/排除/移除流程、快捷键、横幅派生、空状态判定、设置抽屉开关 | 所有失败路径转成 toast 或横幅，不吞错 |
 | `components/*` | 纯展示 + 回调，不直接调用系统服务（仅 `ResultRow` 关闭菜单用 `UIContext.getContextMenuController()`） | `@Prop` 单向、`@Link` 仅搜索头部 5 个输入状态 |
 
@@ -386,7 +387,8 @@ SearchHeader.onChange ──► Index.onQueryChanged ──► scheduleSearch (1
 2. **焦点策略**：启动后自动聚焦搜索框；点击结果区域（列表/空状态）后重新聚焦搜索框，使键盘快捷键始终可用；点击设置抽屉内部时根容器不抢焦点（遮罩层不在结果区域内），保证排除规则输入框可正常输入中文/英文。
 3. **键盘优先**：`SearchHeader` 的 `TextInput.onKeyEvent` 与页面根 `Stack.onKeyEvent` 共用 `handleKey`；已处理的按键调用 `stopPropagation()`，未处理按键继续冒泡，不阻断输入法正常输入。设置抽屉打开时仅保留 `Ctrl+K`、`F5`、`Esc`，其余快捷键不穿透。
 4. **修饰键兼容**：通过 `event.getModifierKeyState(['Ctrl'])` / `['Shift']` 读取修饰键，并对不支持该方法的设备做降级（不崩溃，相关组合键失效）。
-5. **单击/双击/右键**：单击选中并刷新右侧详情（零延迟）；双击打开（文件夹交给文件管理器），双击在 `ResultRow.onClick` 内按「同一行两次点击间隔 ≤ 400ms」判定，不叠加 `TapGesture({count: 2})`，避免与单击手势竞争导致 2in1 上双击不触发；右键先选中再弹出 `bindContextMenu` 自定义菜单（打开 / 在文件管理器中显示 / 复制完整路径），每项先关闭菜单再执行动作；同时保留 `bindMenu` 下拉筛选与排序。
+5. **单击/双击/右键**：单击选中并刷新右侧详情（零延迟）；双击打开（文件夹交给文件管理器），双击在 `ResultRow.onClick` 内按「同一行两次点击间隔 ≤ 400ms」判定，不叠加 `TapGesture({count: 2})`，避免与单击手势竞争导致 2in1 上双击不触发；右键先选中再弹出 `bindContextMenu` 自定义菜单（打开 / 在文件管理器中显示 / 复制文件 / 复制完整路径 / 复制文件名），每项先关闭菜单再执行动作；同时保留 `bindMenu` 下拉筛选与排序。
+   - **复制文件策略**：`Ctrl + C`、右键「复制文件」与详情面板「复制文件」均调用 `FileActions.copyFile`——先 `accessSync` 确认文件仍存在且可访问（索引过期时给出明确提示），再经 `PermissionService.toOpenableUri` 生成 `file://docs/...`（或沙箱 `file://<bundle>/...`）并以 `pasteboard.MIMETYPE_TEXT_URI` 写入剪贴板。剪贴板中只有 URI 引用：系统在接收方读取剪贴板时，按复制方对该 URI 的读授权（闪搜经 Picker 持久化授权持有）向粘贴应用临时授予读权限，接收方即可直接读取原文件并发送；不复制文件内容、不产生副本、不占用额外磁盘。`Ctrl + Shift + C` 仍复制完整路径文本；详情面板的复制按钮行按「复制文件 / 复制路径 / 复制文件名」排列，复制文件为强调色。
 6. **打开与定位策略**：
    - 文件：`want.action.viewData` + URI + MIME + `FLAG_AUTH_READ_URI_PERMISSION`，由系统匹配默认应用；带 `type` 失败后自动去掉 `type` 重试（部分文件仅按后缀匹配应用）；仍失败则回退为在文件管理器中显示并 toast 说明，避免「双击无反应」；
    - 目录：直接定位（由文件管理器打开）；
@@ -437,6 +439,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 重启应用：`activatePermission` 自动激活、无需重新授权即可增量刷新；若手动撤销授权/重装或迁移设备，验证「需授权」横幅与重新授权流程。
 - 添加文件夹内新增/删除/重命名文件后按 F5：结果正确；`Shift+F5` 完整重建可捕获目录 mtime 不变的原地修改。
 - 打开文件、文件夹、在文件管理器中定位、复制路径/文件名；观察不同系统版本文件管理器定位回退是否生效。
+- 复制文件：选中结果按 `Ctrl + C`（或右键「复制文件」、详情面板「复制文件」），到聊天窗口 / 文件管理器中粘贴，确认识别为文件并能发送 / 粘贴；再把磁盘上的源文件删除（不刷新索引）后复制，应提示文件不存在而非静默成功。
 - 删除已有根目录或拔除存储介质后启动：验证「不可访问」提示与旧索引仍可搜索。
 - 手动破坏 `filesDir/flashfind-index.json`（写入非法 JSON）后启动：验证缓存损坏横幅、`.corrupt-*` 备份文件生成与空索引回退。
 - 最大窗口/最小窗口(1024×640)、高 DPI 缩放下三栏与详情面板排版。
@@ -450,6 +453,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 暂未支持自定义文件类型规则、索引位置内的多目录选择（2in1 Picker 限制每次 1 个）、结果列表的拖拽/多选操作、文件内容全文检索（需额外权限与独立内容索引，注意隐私与存储成本）。
 - 当前仅面向 `2in1`；如需适配手机/平板，可调整 `deviceTypes`、侧栏折叠与详情面板弹出方式，核心逻辑与权限模型可直接复用。
 - 文件关联类型由系统默认应用决定；MIME 表覆盖常见文档/图片/音视频/压缩包，未知类型退回 `application/octet-stream`。
+- 复制文件依赖系统剪贴板的 URI 授权机制与接收应用对文件粘贴的支持，且一次仅复制当前选中的单个文件/文件夹（多选批量复制尚未支持）；仅接受文本/图片的输入框可能忽略文件 URI，此时可打开文件或改用「复制完整路径」。
 
 ---
 
@@ -548,8 +552,8 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 **发布新版本**：
 
 ```bash
-git tag v1.1.0 && git push origin v1.1.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
-gh release view v1.1.0                      # 查看附件与 URL
+git tag v1.2.0 && git push origin v1.2.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
+gh release view v1.2.0                      # 查看附件与 URL
 gh run watch                                # 或实时查看本次 Actions 日志
 ```
 
@@ -583,6 +587,6 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.1.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.2.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。

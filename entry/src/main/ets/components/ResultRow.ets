@@ -46,6 +46,10 @@ export struct ResultRow {
   };
   onCopyPath: (rec: FileRecord) => void = () => {
   };
+  onCopyName: (rec: FileRecord) => void = () => {
+  };
+  onCopyFile: (rec: FileRecord) => void = () => {
+  };
   @State private hovered: boolean = false;
   private lastClickAt: number = 0;
   private lastClickPath: string = '';
@@ -92,10 +96,20 @@ export struct ResultRow {
           this.closeMenu();
           this.onReveal(this.hit.record);
         })
-      MenuItem({ content: '复制完整路径', labelInfo: 'Ctrl+C' })
+      MenuItem({ content: this.hit.record.isDir ? '复制文件夹' : '复制文件', labelInfo: 'Ctrl+C' })
+        .onClick(() => {
+          this.closeMenu();
+          this.onCopyFile(this.hit.record);
+        })
+      MenuItem({ content: '复制完整路径', labelInfo: 'Ctrl+Shift+C' })
         .onClick(() => {
           this.closeMenu();
           this.onCopyPath(this.hit.record);
+        })
+      MenuItem({ content: '复制文件名' })
+        .onClick(() => {
+          this.closeMenu();
+          this.onCopyName(this.hit.record);
         })
     }
     .width(236)
