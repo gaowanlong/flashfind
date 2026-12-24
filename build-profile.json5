@@ -14,6 +14,20 @@
             "useNormalizedOHMUrl": true
           }
         }
+      },
+      {
+        "name": "market",
+        "signingConfig": "default",
+        "bundleName": "com.longge.flashfind.market",
+        "targetSdkVersion": "26.0.1",
+        "compatibleSdkVersion": "26.0.1",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [
@@ -33,7 +47,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "market"
           ]
         }
       ]
