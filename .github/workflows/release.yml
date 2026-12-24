@@ -1,0 +1,221 @@
+name: Release
+
+# 推送 v* tag 时：构建 → 用 Developer ID 证书/Profile 签名 → verify-app 校验 → 创建 GitHub Release。
+# 手动触发（workflow_dispatch）：只构建、校验并上传 workflow artifact，不创建 Release，便于先验证链路。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # 官方 Command Line Tools for HarmonyOS 26.0.1 Release（Linux x64）：
+  # 内含 hvigorw / SDK API 26 / hap-sign-tool.jar / app_packing_tool.jar，无需 DevEco Studio。
+  CLT_VERSION: 26.0.1.450
+  CLT_SHA256: a884ba67162d1678a352fbe4eddb233042953429b5bd93802232e0feeb2022c3
+  CLT_SIZE: 2950052161
+  # 华为下载中心的长效签名直链（HW-CC-Expire=315360000，约 10 年）。
+  # 如日后返回 403/404：到 https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos
+  # 重新复制 Linux(x86) 的下载链接，写入仓库 Variable「CLT_LINUX_X64_URL」（优先于此默认值），
+  # 并同步更新本文件的 CLT_VERSION / CLT_SHA256 / CLT_SIZE。
+  CLT_URL_DEFAULT: 'https://contentcenter-vali-drcn.dbankcdn.cn/pvt_2/DeveloperAlliance_package_901_9/76/v3/onIag_JPQmmQCmVGARgwRw/commandline-tools-linux-x64-26.0.1.450.zip?HW-CC-KV=V1&HW-CC-Date=20261224T062759Z&HW-CC-Expire=315360000&HW-CC-Sign=A72CD6F4AB7EAFEE3F05ECEBDF93E4058AE83953D7B11E93D57CAE210431DABE'
+
+jobs:
+  build-sign-release:
+    name: 构建并签名 .app（鸿蒙 PC 本地安装包）
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 释放磁盘空间
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift /opt/microsoft /usr/local/aws-cli
+          sudo apt-get clean
+          df -h /
+
+      - name: 安装 JDK 21（Command Line Tools 26.x 要求）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 缓存 Command Line Tools 压缩包（约 2.7 GiB）
+        id: clt-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/clt/commandline-tools-linux-x64-${{ env.CLT_VERSION }}.zip
+          key: clt-linux-x64-${{ env.CLT_VERSION }}-${{ env.CLT_SHA256 }}
+
+      - name: 下载并校验 Command Line Tools
+        env:
+          CLT_URL_VAR: ${{ vars.CLT_LINUX_X64_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/clt"
+          ZIP="$RUNNER_TEMP/clt/commandline-tools-linux-x64-${CLT_VERSION}.zip"
+          if [ "${{ steps.clt-cache.outputs.cache-hit }}" != "true" ] || [ ! -f "$ZIP" ]; then
+            URL="${CLT_URL_VAR:-$CLT_URL_DEFAULT}"
+            echo "下载 Command Line Tools ${CLT_VERSION} ...（约 2.7 GiB）"
+            curl -fL --retry 5 --retry-delay 5 --connect-timeout 30 -C - -o "$ZIP" "$URL"
+          else
+            echo "命中缓存：$ZIP"
+          fi
+          SIZE="$(stat -c%s "$ZIP")"
+          [ "$SIZE" = "$CLT_SIZE" ] || { echo "错误: 大小不符，期望 $CLT_SIZE，实际 $SIZE" >&2; exit 1; }
+          echo "${CLT_SHA256}  $ZIP" | sha256sum -c -
+          echo "Command Line Tools 压缩包校验通过（SHA-256）"
+
+      - name: 解压 Command Line Tools
+        run: |
+          set -euo pipefail
+          unzip -q "$RUNNER_TEMP/clt/commandline-tools-linux-x64-${CLT_VERSION}.zip" -d "$RUNNER_TEMP/clt"
+          CLT_DIR="$RUNNER_TEMP/clt/command-line-tools"
+          test -x "$CLT_DIR/hvigor/bin/hvigorw"
+          test -f "$CLT_DIR/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar"
+          test -f "$CLT_DIR/sdk/default/openharmony/toolchains/lib/app_packing_tool.jar"
+          cat "$CLT_DIR/sdk/default/sdk-pkg.json"
+          {
+            echo "FF_COMMANDLINE_TOOLS_DIR=$CLT_DIR"
+            echo "COMMANDLINE_TOOLS_DIR=$CLT_DIR"
+          } >> "$GITHUB_ENV"
+          {
+            echo "$CLT_DIR/tool/node/bin"
+            echo "$CLT_DIR/bin"
+          } >> "$GITHUB_PATH"
+          df -h /
+
+      - name: 核心逻辑单元测试
+        run: |
+          set -euo pipefail
+          node --version
+          node scripts/run-core-tests.mjs
+
+      - name: 导入签名材料（来自仓库 Secrets，不打印内容）
+        env:
+          SIGNING_P12_B64: ${{ secrets.SIGNING_P12_B64 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_CERT_B64: ${{ secrets.SIGNING_CERT_B64 }}
+          SIGNING_PROFILE_B64: ${{ secrets.SIGNING_PROFILE_B64 }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in SIGNING_P12_B64 SIGNING_P12_PASSWORD SIGNING_KEY_PASSWORD SIGNING_CERT_B64 SIGNING_PROFILE_B64; do
+            if [ -z "${!name:-}" ]; then
+              echo "缺少仓库 Secret：$name（配置方法见 README §11.4）" >&2
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          umask 077
+          mkdir -p signing
+          printf '%s' "$SIGNING_P12_B64" | base64 -d > signing/flashfind.p12
+          printf '%s' "$SIGNING_CERT_B64" | base64 -d > signing/flashfind-developerid.cer
+          printf '%s' "$SIGNING_PROFILE_B64" | base64 -d > signing/flashfind-developerid.p7b
+          {
+            echo "STORE_FILE=signing/flashfind.p12"
+            echo "STORE_PWD=$SIGNING_P12_PASSWORD"
+            echo "KEY_ALIAS=${SIGNING_KEY_ALIAS:-flashfind}"
+            echo "KEY_PWD=$SIGNING_KEY_PASSWORD"
+          } > signing/credentials.txt
+          chmod 600 signing/flashfind.p12 signing/flashfind-developerid.cer signing/flashfind-developerid.p7b signing/credentials.txt
+          CERTS="$(grep -c -- '-----BEGIN CERTIFICATE-----' signing/flashfind-developerid.cer || true)"
+          echo "签名材料已导入：密钥库 $(stat -c%s signing/flashfind.p12) 字节，证书链 ${CERTS} 张，Profile $(stat -c%s signing/flashfind-developerid.p7b) 字节"
+
+      - name: 构建、签名并校验 .app（Developer ID）
+        run: |
+          set -euo pipefail
+          ./scripts/sign-app.sh
+
+      - name: 整理发布资产与 SHA256SUMS
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*"versionName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' AppScope/app.json5 | head -1)"
+          [ -n "$VERSION" ] || { echo "无法从 AppScope/app.json5 读取 versionName" >&2; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp entry/build/default/outputs/default/entry-default-unsigned.hap "dist/flashfind-${VERSION}-unsigned.hap"
+          (
+            cd dist
+            sha256sum "flashfind-${VERSION}-signed.app" "flashfind-${VERSION}-unsigned.hap" > SHA256SUMS
+            cat SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          ls -lh dist
+
+      - name: 上传构建产物（workflow artifact）
+        uses: actions/upload-artifact@v4
+        with:
+          name: flashfind-${{ env.VERSION }}-ci-build
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/flashfind-${{ env.VERSION }}-signed.app
+            dist/flashfind-${{ env.VERSION }}-unsigned.hap
+            dist/SHA256SUMS
+
+      - name: 生成 Release 说明（追加本次 CI 构建信息与校验和）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          NOTES="docs/release-notes-v${VERSION}.md"
+          OUT="$RUNNER_TEMP/release-notes.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" "$OUT"
+          else
+            printf '# 闪搜 FlashFind %s\n' "$GITHUB_REF_NAME" > "$OUT"
+          fi
+          {
+            echo ""
+            echo "---"
+            echo ""
+            echo "## 本次构建（GitHub Actions 自动构建并签名）"
+            echo ""
+            echo "- Tag：\`${GITHUB_REF_NAME}\`（commit \`${GITHUB_SHA}\`）"
+            echo "- 工具链：Command Line Tools for HarmonyOS ${CLT_VERSION}（Linux x64）+ JDK 21"
+            echo "- 签名：Developer ID 证书 + Developer ID Profile；构建后经 \`hap-sign-tool verify-app\` 双重校验（HAP 与 .app）通过"
+            echo "- 构建时间（UTC）：$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo ""
+            echo "本次 Release 附件的 SHA-256（与 \`SHA256SUMS\` 一致）："
+            echo ""
+            echo '```text'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$OUT"
+          echo "===== Release 说明 ====="
+          cat "$OUT"
+
+      - name: 创建或更新 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "dist/flashfind-${VERSION}-signed.app"
+            "dist/flashfind-${VERSION}-unsigned.hap"
+            "dist/SHA256SUMS"
+          )
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME 已存在，覆盖附件"
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --title "闪搜 FlashFind ${GITHUB_REF_NAME}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --verify-tag
+          fi
+          gh release view "$GITHUB_REF_NAME" --json url,assets --jq '{url: .url, assets: [.assets[].name]}'

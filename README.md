@@ -7,6 +7,7 @@
 - 开发语言：ArkTS / ArkUI（Stage 模型，`entry` 模块）
 - 目标设备：`deviceTypes: ["2in1"]`，窗口最小尺寸 1024 × 640
 - SDK：HarmonyOS 26.0.1（API 26；`build-profile.json5` 写作 `"26.0.1"`），DevEco Studio 26.0.1 验证编译通过（同时保留模拟器实测记录，见 §9）
+- 仓库：<https://github.com/gaowanlong/flashfind> ；带签名的安装包见 [Releases](https://github.com/gaowanlong/flashfind/releases)（推送 `v*` tag 由 GitHub Actions 自动构建、签名并发布，见 §11.4）
 - 数据全部留在本机应用沙箱，不联网、不上传任何文件名或路径
 
 ---
@@ -412,6 +413,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 工程不把签名配置写进仓库（`build-profile.json5` 的 `signingConfigs` 为空），`assembleHap` 输出 unsigned HAP：可直接装**模拟器**；真机/鸿蒙 PC 分发见 §11（本地安装 `.app` 用 `scripts/sign-app.sh`，调试白名单 HAP 用 `scripts/sign-hap.sh`）。
 - API 26 的版本号写作 `"26.0.1"`，**不要**写旧格式 `"26.0.1(26)"`——否则 hvigor 报 `api version parameter is illegal! Expected format: <major>[.<minor>][.<patch>]`（旧 SDK 的 `"6.1.1(24)"` 写法仅适用于 API ≤ 24）。
 - 脚本会自动挑选 SDK API ≥ 26 的 DevEco 安装（本机同时存在旧版 `/Applications/DevEco-Studio.app`（API 24）与新版 `~/Applications/DevEco-Studio.app`（API 26）时优先后者），也可用 `FF_DEVECO_HOME` 指定。
+- 也可使用官方 **Command Line Tools 26.0.1+**（Linux / macOS 压缩包，无需 IDE；GitHub Actions 即用此方式）：解压后设 `FF_COMMANDLINE_TOOLS_DIR=/path/to/command-line-tools`（或 `FF_DEVECO_HOME` 指向解压目录）并配置 `JAVA_HOME` 指向 JDK 21，`scripts/_deveco_env.sh` 会自动识别并导出 `HVIGOR` / `DEVECO_SDK_HOME` / 工具 jar 路径，`scripts/sign-app.sh` 等脚本可直接使用。
 - 亦可用 DevEco Studio 26 打开工程目录直接 Sync 与运行到 2in1 模拟器/设备（自动签名会自动写入本机配置）。
 
 ### 9.2 核心逻辑单元测试
@@ -476,8 +478,9 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 | `scripts/device-udid.sh` | 列出当前在线设备的型号、类型与 UDID（复制到 AGC「设备管理」） |
 | `scripts/sign-hap.sh` | `hvigorw assembleHap` → `hap-sign-tool sign-app` → `verify-app` 校验 → 可选 `hdc install -r` 并 `aa start`；产物 `dist/flashfind-<ver>-signed.hap` |
 | `scripts/sign-app.sh` | 方案 D：`hvigorw assembleHap`（API 26 release）→ 签 HAP → `app_packing_tool.jar --mode installer` 打 `.app` → 签 `.app` → 校验；产物 `dist/flashfind-<ver>-signed.app` |
-| `scripts/_deveco_env.sh` | 上述脚本共用：自动挑选 SDK API ≥ 26 的 DevEco Studio（`FF_DEVECO_HOME` 或 `~/Applications`、`/Applications`），导出 `JAVA_HOME` / `DEVECO_SDK_HOME` / 工具 jar 路径 |
+| `scripts/_deveco_env.sh` | 上述脚本共用：自动挑选 SDK API ≥ 26 的工具链——官方 Command Line Tools（`FF_COMMANDLINE_TOOLS_DIR` 或 `~/command-line-tools`）或 DevEco Studio（`FF_DEVECO_HOME` 或 `~/Applications`、`/Applications`），导出 `HVIGOR` / `JAVA_HOME` / `DEVECO_SDK_HOME` / 工具 jar 路径 |
 | `scripts/release.sh` | 构建并整理 `dist/`（unsigned HAP；有调试材料时附 signed HAP；有 Developer ID 材料时附 signed `.app`；`SHA256SUMS`），并打印 `gh release create` 命令 |
+| `.github/workflows/release.yml` | **CI 自动构建签名并发布**：推送 `v*` tag（或手动触发）时下载官方 Command Line Tools 26.0.1、导入 Secrets 里的签名材料、构建并签名 `.app`、`verify-app` 校验后创建 GitHub Release（详见 §11.4） |
 
 一次性申请流程（约 5 分钟，需要已登录的华为开发者账号）：
 
@@ -512,29 +515,58 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 
 不想用 IDE：按 11.2 的 1–4 步用自己的华为账号申请证书与 Profile，然后执行 `./scripts/sign-hap.sh --install`。
 
-### 11.4 发布 GitHub Release
+### 11.4 GitHub Actions 自动构建带签名的 Release（推荐）
+
+仓库内置 `.github/workflows/release.yml`：**推送 `v*` tag 即在 GitHub 上重新编译、用 Developer ID 签名并创建 GitHub Release**，产物下载即可安装；也可以在 Actions 页手动触发（Run workflow），只构建、校验并上传 workflow artifact，不创建 Release，适合先验证链路。
+
+工作流（`ubuntu-latest`，无需本机安装 DevEco Studio）：
+
+1. 安装 JDK 21，释放磁盘空间；
+2. 下载华为官方 **Command Line Tools for HarmonyOS 26.0.1.450（Linux x64）**（内含 hvigorw / SDK API 26 / `hap-sign-tool.jar` / `app_packing_tool.jar`），校验大小与 SHA-256，压缩包用 `actions/cache` 缓存复用；直链可用仓库 Variable `CLT_LINUX_X64_URL` 覆盖；
+3. 运行 `node scripts/run-core-tests.mjs`（21 项核心逻辑单测）；
+4. 从仓库 Secrets 写出 `signing/flashfind.p12`、`signing/flashfind-developerid.cer`、`signing/flashfind-developerid.p7b`、`signing/credentials.txt`（权限 600，日志不打印内容）；
+5. 运行 `./scripts/sign-app.sh`：编译 release HAP → 签名 HAP → 打包 `.app`（`--mode installer`）→ 签名 `.app` → `verify-app` 双重校验；
+6. 生成 `SHA256SUMS`，上传 workflow artifact；若由 tag 触发，则创建 Release，附件为 `flashfind-<ver>-signed.app`、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`，并把本次构建信息与实际校验和追加到 Release 说明末尾。
+
+**一次性配置仓库 Secrets**（Settings → Secrets and variables → Actions → New repository secret；本机值来自 `signing/`，该目录不入库）：
+
+| Secret | 内容 | 本机取值（工程根目录执行） |
+| --- | --- | --- |
+| `SIGNING_P12_B64` | 密钥库 `signing/flashfind.p12` 的 Base64（单行） | `base64 -i signing/flashfind.p12`（Linux 用 `base64 -w0`） |
+| `SIGNING_P12_PASSWORD` | `signing/credentials.txt` 的 `STORE_PWD` | 查看该文件 |
+| `SIGNING_KEY_ALIAS` | 密钥别名（`flashfind`） | `signing/credentials.txt` 的 `KEY_ALIAS` |
+| `SIGNING_KEY_PASSWORD` | `signing/credentials.txt` 的 `KEY_PWD` | 查看该文件 |
+| `SIGNING_CERT_B64` | Developer ID 证书链 `signing/flashfind-developerid.cer` 的 Base64 | `base64 -i signing/flashfind-developerid.cer` |
+| `SIGNING_PROFILE_B64` | Developer ID Profile `signing/flashfind-developerid.p7b` 的 Base64 | `base64 -i signing/flashfind-developerid.p7b` |
+
+**发布新版本**：
 
 ```bash
-./scripts/release.sh
-# 产出 dist/flashfind-<ver>-unsigned.hap、dist/flashfind-<ver>-signed.hap（有调试材料时）、
-#      dist/flashfind-<ver>-signed.app（有 Developer ID 材料时）、dist/SHA256SUMS
-gh release create v<ver> dist/flashfind-<ver>-*.* dist/SHA256SUMS \
-  --title "闪搜 FlashFind v<ver>" --notes-file docs/release-notes-v<ver>.md
+git tag v1.0.0 && git push origin v1.0.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
+gh release view v1.0.0                      # 查看附件与 URL
+gh run watch                                # 或实时查看本次 Actions 日志
 ```
 
-- **附件策略**：`*-signed.app` 面向鸿蒙 PC 用户（方案 D，开启系统侧载开关后双击安装）；`*-unsigned.hap` 面向模拟器/自助签名（方案 A）；`*-signed.hap` 仅面向已加入白名单的设备（方案 B）；发布说明中写清各产物区别与适用系统版本。
-- **绝不附上** `.p12`、`credentials.txt`（私钥与密码）；`.cer`/`.p7b` 也无需附带（Profile 必须配合同一密钥的私钥才有意义）。
-- 签名依赖华为账号，建议只在本地执行；GitHub Actions 可只做编译与核心单测（需在 CI 里自行准备 HarmonyOS 命令行工具/SDK）。
+- **附件策略**：`*-signed.app` 面向鸿蒙 PC 用户（方案 D，开启「允许来自非应用市场的应用」后双击安装）；`*-unsigned.hap` 面向模拟器 / 自助签名（方案 A）；发布说明写明各产物适用系统版本。`SHA256SUMS` 随附件发布，并同步写入 Release 说明末尾。
+- **工具链直链维护**：`CLT_URL_DEFAULT` 是华为下载中心 CDN 的长效签名直链（约 10 年有效），工作流用 `CLT_SHA256` / `CLT_SIZE` 强校验；若日后返回 403/404，到华为下载中心复制 Linux(x86) 新链接写入仓库 Variable `CLT_LINUX_X64_URL`（优先于默认值），升级版本时同步更新 `CLT_VERSION` / `CLT_SHA256` / `CLT_SIZE`。
+- **安全须知**：签名私钥只应放在仓库 Secrets。Secrets 不会传给 Fork 仓库的 PR，但**任何能向本仓库推送代码或修改工作流的人都可能读取它们**——请保持仓库归个人所有、不要给他人 write 权限，并开启分支保护。`.p12`、`credentials.txt`、`.cer`、`.p7b` 仍被 `.gitignore` 排除，**绝不入库**；一旦泄露，立即在开发者中心吊销 Developer ID 证书、重建密钥并重新申请证书与 Profile。
+- **本地等价命令**（不走 CI）：
+  ```bash
+  ./scripts/release.sh
+  gh release create v<ver> dist/flashfind-<ver>-*.* dist/SHA256SUMS \
+    --title "闪搜 FlashFind v<ver>" --notes-file docs/release-notes-v<ver>.md
+  ```
 
 ### 11.5 方案 D：Developer ID + `.app` 本地安装（鸿蒙 PC 推荐）
 
 这是「推到 GitHub，让其他鸿蒙 PC 直接装」的路线：**不绑 UDID、不依赖应用市场、不限设备数量**，产物为 `flashfind-<ver>-signed.app`。
 
-**当前进度（2026-12-22）**
+**当前状态（2026-12-24）**
 
-- 应用已在开发者中心创建：**FlashFind 闪搜** / `com.longge.flashfind` / 支持设备 **PC/2in1**；`deviceTypes: ["2in1"]`、API 26 工程配置与 `.app` 打包签名脚本均已就绪并用测试证书全流程验证通过。
-- 阻塞点：Developer ID 证书**受限开放**，当前账号控制台「新增证书」只有「调试证书 / 发布证书」，**需要先用开发者账号注册邮箱向 `agconnect@huawei.com` 发申请邮件开通权限**。邮件草稿已填好放在 `signing/developer-id-email.txt`（不入库），主题与正文模板见 `docs/developer-id-application.md` §2。
-- 开通后只需 3 步：控制台申请 **Developer ID证书**（上传 `signing/flashfind.csr` → 保存 `signing/flashfind-developerid.cer`）→ 申请 **Developer ID Profile**（应用选 FlashFind 闪搜 → 下载保存 `signing/flashfind-developerid.p7b`）→ `./scripts/sign-app.sh`。
+- 应用已在开发者中心创建：**FlashFind 闪搜** / `com.longge.flashfind` / 支持设备 **PC/2in1**；`deviceTypes: ["2in1"]`、API 26 工程配置与 `.app` 打包签名脚本均已就绪。
+- Developer ID 权限已开通，证书与 Profile 已签发并下载到 `signing/flashfind-developerid.cer`（含完整证书链）与 `signing/flashfind-developerid.p7b`（有效期至 2027-12-24，不入库）。
+- `./scripts/sign-app.sh` 已实测通过 `verify-app` 双重校验；签名材料已配置到 GitHub 仓库 Secrets，推送 `v*` tag 由 `.github/workflows/release.yml` 在 GitHub 上自动构建、签名并发布 Release（见 §11.4）。
+- 证书/Profile 轮换或续期后：重新执行 §11.4 的 Secrets 更新（`SIGNING_CERT_B64`、`SIGNING_PROFILE_B64` 等），再重新发布 Release。
 
 **完整步骤**见 [`docs/developer-id-application.md`](docs/developer-id-application.md)（含邮件模板、控制台逐项填写、`.app` 内部结构与常见报错对照）。核心命令：
 

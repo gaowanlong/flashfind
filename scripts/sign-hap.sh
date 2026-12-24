@@ -139,8 +139,7 @@ UNSIGNED="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
 
 # ---------- 4. 构建（可选） ----------
 if [ "$SKIP_BUILD" != 1 ]; then
-  HVIGOR="$FF_DEVECO_HOME/Contents/tools/hvigor/bin/hvigorw"
-  [ -x "$HVIGOR" ] || die "找不到 hvigorw（$HVIGOR）"
+  [ -n "${HVIGOR:-}" ] && [ -x "$HVIGOR" ] || die "找不到 hvigorw（${HVIGOR:-}）"
   say "构建未签名 HAP（hvigorw assembleHap）..."
   if ! "$HVIGOR" --mode module -p product=default -p module=entry@default assembleHap \
       --analyze=normal --parallel --incremental --no-daemon 2>&1 | tail -3; then

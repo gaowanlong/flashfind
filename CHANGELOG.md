@@ -46,7 +46,9 @@
 **签名与分发（鸿蒙 PC 本地安装）**
 
 - 新增 `scripts/sign-app.sh`：构建未签名 HAP → 用 Developer ID 证书与 Developer ID Profile 签名 HAP → `app_packing_tool`（installer 模式）打包 `.app` → 对 `.app` 再签名 → `verify-app` 双重校验，产物 `dist/flashfind-1.0.0-signed.app`（`distributionType: developer_id`，`minAPIVersion: 260001026`）
-- 新增 `scripts/_deveco_env.sh`：自动定位 DevEco Studio（优先 API ≥ 26）并导出工具链环境
+- 新增 `scripts/_deveco_env.sh`：自动定位 DevEco Studio 或官方 Command Line Tools（优先 API ≥ 26）并导出工具链环境（含统一入口 `HVIGOR`）
+- 新增 `.github/workflows/release.yml`：推送 `v*` tag（或手动触发）时在 GitHub Actions（`ubuntu-latest` + JDK 21）下载并 SHA-256 校验官方 **Command Line Tools for HarmonyOS 26.0.1.450（Linux x64）**，导入仓库 Secrets 中的签名材料，执行 `scripts/sign-app.sh` 构建并签名 `.app`，`verify-app` 校验通过后发布 GitHub Release（`flashfind-<ver>-signed.app`、`flashfind-<ver>-unsigned.hap`、`SHA256SUMS`）
+- `scripts/sign-app.sh` 构建输出写入 `entry/build/hvigor-build.log`（失败时打印末尾 40 行）；`scripts/run-core-tests.mjs` 支持从 Command Line Tools 查找 TypeScript
 - `scripts/sign-hap.sh`、`scripts/gen-keys.sh`、`scripts/release.sh` 接入该工具链辅助脚本；`release.sh` 有 Developer ID 材料时一并整理 `.app` 与 `SHA256SUMS`
 - 新增 `docs/developer-id-application.md`（Developer ID 证书 / Profile 申请全流程与邮件模板）与 `signing/README.md`
 - 工程升级到 SDK API 26（`build-profile.json5` 中 `targetSdkVersion` / `compatibleSdkVersion` 为 `"26.0.1"`，DevEco Studio 26.0.1 验证编译通过）
@@ -63,4 +65,4 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
-[1.0.0]: https://github.com/<owner>/<repo>/releases/tag/v1.0.0
+[1.0.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.0.0

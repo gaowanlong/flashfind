@@ -12,12 +12,15 @@
 | `flashfind-1.0.0-unsigned.hap` | 模拟器 / 开发者 | 只能直接装模拟器（模拟器不校验签名）；真机可用 DevEco Studio 26 打开工程自动签名 |
 | `SHA256SUMS` | 校验用 | 以上文件的 SHA-256 |
 
-本版本校验和（与 `SHA256SUMS` 一致）：
+本 Release 的附件由 **GitHub Actions 在 Linux 构建机上重新编译并签名**（推送 `v1.0.0` tag 触发，见 [`.github/workflows/release.yml`](https://github.com/gaowanlong/flashfind/blob/main/.github/workflows/release.yml)）。实际 SHA-256 以附件 `SHA256SUMS` 为准，发布页末尾的「本次构建」一节会自动附上；下面为校验命令：
 
-```text
-5975ce59b1c9c43cecbe33169883d995d6c8d8fcc1936bb8a551cdf7a952df92  flashfind-1.0.0-signed.app
-f75ad510762a67ca5c5efd79fd39a8dafeb70313f94e72f72fa9b841205760a0  flashfind-1.0.0-unsigned.hap
+```bash
+# 下载三个附件后，在同一目录执行
+sha256sum -c SHA256SUMS        # Linux
+shasum -a 256 -c SHA256SUMS    # macOS
 ```
+
+> `.app` 的签名（ECDSA）与打包时间戳带有随机性，不同次构建的字节不会完全一致，属正常现象；以本 Release 附带的 `SHA256SUMS` 为准即可。
 
 ## 鸿蒙 PC 本地安装 `.app` 步骤
 
@@ -46,7 +49,7 @@ hdc shell aa start -a EntryAbility -b com.longge.flashfind
 - 筛选：类型、修改时间、大小、索引位置；排序：相关度、名称、修改时间、大小、类型
 - 操作：打开、在文件管理器中定位、复制路径 / 文件名、右键菜单；三栏桌面布局与全键盘导航
 - 异常提示：授权失效、目录不可访问、缓存损坏隔离回退、索引写入失败、查询语法纠错
-- 签名分发：新增 `scripts/sign-app.sh`（Developer ID 签名 + `.app` 打包 + 双重 `verify-app` 校验）
+- 签名分发：`scripts/sign-app.sh`（Developer ID 签名 + `.app` 打包 + 双重 `verify-app` 校验）；GitHub Actions 推送 tag 自动构建并发布带签名的 Release 附件
 
 详见 [`CHANGELOG.md`](../CHANGELOG.md)。
 

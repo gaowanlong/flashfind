@@ -61,26 +61,28 @@ done
 # shellcheck source=scripts/_deveco_env.sh
 . "$ROOT/scripts/_deveco_env.sh"
 
-ff_load_deveco_env 26 || die "找不到可用的 DevEco Studio 安装（需要 26.0.1+，内含 hvigorw / SDK / toolchains）"
-API_VER="$(ff_deveco_api_version "$FF_DEVECO_HOME" 2>/dev/null || true)"
+ff_load_deveco_env 26 || die "找不到可用的 HarmonyOS 工具链（需要 DevEco Studio 26.0.1+ 或官方 Command Line Tools 26.0.1+，内置 hvigorw / SDK API 26 / toolchains）"
+API_VER="$(ff_deveco_api_version "$FF_TOOLCHAIN_HOME" 2>/dev/null || true)"
 API_VER="${API_VER:-0}"
 if [ "$API_VER" -lt 26 ]; then
   cat >&2 <<EOF
-错误: 当前 DevEco Studio（$FF_DEVECO_HOME）的 SDK API 版本为 ${API_VER}，不满足本地安装要求。
-  本地安装 .app 需要 DevEco Studio 26.0.1+（SDK API 26，toolchains 内含支持 installer 模式的
-  app_packing_tool.jar），且工程 build-profile.json5 的 targetSdkVersion/compatibleSdkVersion
-  已设为 "26.0.1"。
-  请安装 DevEco Studio 26.0.1 或更高版本；如装在自定义位置，用 FF_DEVECO_HOME=/path/to/DevEco-Studio.app 指定。
+错误: 当前工具链（$FF_TOOLCHAIN_HOME）的 SDK API 版本为 ${API_VER}，不满足本地安装要求。
+  本地安装 .app 需要 DevEco Studio 26.0.1+ 或官方 Command Line Tools 26.0.1+（SDK API 26，
+  toolchains 内含支持 installer 模式的 app_packing_tool.jar），且工程 build-profile.json5 的
+  targetSdkVersion/compatibleSdkVersion 已设为 "26.0.1"。
+  请安装 DevEco Studio 26.0.1+，或解压官方 Command Line Tools 后用 FF_COMMANDLINE_TOOLS_DIR=/path/to/command-line-tools 指定；
+  macOS 应用包可用 FF_DEVECO_HOME=/path/to/DevEco-Studio.app 指定。
 EOF
   exit 1
 fi
 
 JAVA="$JAVA_HOME/bin/java"
-[ -x "$JAVA" ] || die "找不到 Java：$JAVA"
+[ -x "$JAVA" ] || die "找不到 Java：$JAVA（Command Line Tools 26.x 需要 JDK 21，请设置 JAVA_HOME）"
 [ -f "$SIGN_JAR" ] || die "找不到 hap-sign-tool.jar：$SIGN_JAR"
 [ -f "$PACK_JAR" ] || die "找不到 app_packing_tool.jar：$PACK_JAR"
-HVIGOR="$FF_DEVECO_HOME/Contents/tools/hvigor/bin/hvigorw"
-[ -x "$HVIGOR" ] || die "找不到 hvigorw：$HVIGOR"
+[ -n "${HVIGOR:-}" ] && [ -x "$HVIGOR" ] || die "找不到 hvigorw：${HVIGOR:-}"
+TOOLCHAIN_NAME="DevEco Studio"
+[ "${FF_TOOLCHAIN_KIND:-}" = "clt" ] && TOOLCHAIN_NAME="Command Line Tools"
 
 # ---------- 2. 签名凭据与材料 ----------
 SIGN_DIR="${FF_SIGN_DIR:-$ROOT/signing}"
@@ -172,11 +174,16 @@ UNSIGNED="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
 
 # ---------- 4. 构建未签名 HAP（可选） ----------
 if [ "$SKIP_BUILD" != 1 ]; then
-  say "构建未签名 HAP（DevEco $(basename "$FF_DEVECO_HOME") · SDK API $API_VER · release）..."
+  say "构建未签名 HAP（$TOOLCHAIN_NAME · SDK API $API_VER · release）..."
+  BUILD_LOG="$ROOT/entry/build/hvigor-build.log"
+  mkdir -p "$(dirname "$BUILD_LOG")"
   if ! "$HVIGOR" assembleHap --mode module -p product=default -p module=entry@default -p buildMode=release \
-      --no-daemon 2>&1 | tail -4; then
-    die "hvigor 构建失败（确认 build-profile.json5 的 SDK 版本为 \"26.0.1\" 且本机已装 DevEco Studio 26.0.1+）"
+      --no-daemon >"$BUILD_LOG" 2>&1; then
+    echo "--- hvigor 构建日志（末尾 40 行，完整日志 $BUILD_LOG）---" >&2
+    tail -40 "$BUILD_LOG" >&2 || true
+    die "hvigor 构建失败（确认工具链为 26.0.1+ / SDK API 26，且 build-profile.json5 的 SDK 版本为 \"26.0.1\"）"
   fi
+  tail -3 "$BUILD_LOG"
 fi
 [ -f "$UNSIGNED" ] || die "找不到未签名产物 $UNSIGNED（先去掉 --skip-build 构建一次）"
 

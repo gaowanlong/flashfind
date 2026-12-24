@@ -23,11 +23,10 @@ VERSION="${VERSION:-0.0.0}"
 # ---------- 工具链环境（工程为 API 26，需要 DevEco Studio 26.0.1+） ----------
 # shellcheck source=scripts/_deveco_env.sh
 . "$ROOT/scripts/_deveco_env.sh"
-ff_load_deveco_env 26 || die "找不到 DevEco Studio 26.0.1+（设置 FF_DEVECO_HOME 或安装到 ~/Applications、/Applications）"
-API_VER="$(ff_deveco_api_version "$FF_DEVECO_HOME" 2>/dev/null || true)"
-[ "${API_VER:-0}" -ge 26 ] || die "当前 DevEco Studio（$FF_DEVECO_HOME）SDK API 为 ${API_VER:-0}，工程需要 API 26（DevEco Studio 26.0.1+）"
-HVIGOR="$FF_DEVECO_HOME/Contents/tools/hvigor/bin/hvigorw"
-[ -x "$HVIGOR" ] || die "找不到 hvigorw（$HVIGOR）"
+ff_load_deveco_env 26 || die "找不到 HarmonyOS 工具链 26.0.1+（DevEco Studio 或官方 Command Line Tools；用 FF_COMMANDLINE_TOOLS_DIR / FF_DEVECO_HOME 指定）"
+API_VER="$(ff_deveco_api_version "$FF_TOOLCHAIN_HOME" 2>/dev/null || true)"
+[ "${API_VER:-0}" -ge 26 ] || die "当前工具链（$FF_TOOLCHAIN_HOME）SDK API 为 ${API_VER:-0}，工程需要 API 26（DevEco Studio 26.0.1+ 或 Command Line Tools 26.0.1+）"
+[ -n "${HVIGOR:-}" ] && [ -x "$HVIGOR" ] || die "找不到 hvigorw（${HVIGOR:-}）"
 
 echo "==> 构建未签名 HAP（v${VERSION}，release）..."
 "$HVIGOR" --mode module -p product=default -p module=entry@default -p buildMode=release assembleHap \

@@ -17,13 +17,24 @@ const ROOT = path.resolve(__dirname, '..');
 const CORE_DIR = path.join(ROOT, 'entry/src/main/ets/core');
 const OUT_DIR = path.join(ROOT, '.core-build');
 
-const TS_CANDIDATES = [
-  '/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/node_modules/typescript',
-  '/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor-ohos-plugin/node_modules/typescript'
-];
+// TypeScript 查找顺序：官方 Command Line Tools（CI / 无 IDE）→ DevEco Studio（用户目录、系统目录）
+const HOME_DIR = process.env.HOME || '';
+const TOOL_ROOTS = [
+  process.env.FF_COMMANDLINE_TOOLS_DIR || '',
+  process.env.FF_COMMANDLINE_TOOLS_DIR ? path.join(process.env.FF_COMMANDLINE_TOOLS_DIR, 'command-line-tools') : '',
+  HOME_DIR ? path.join(HOME_DIR, 'command-line-tools') : '',
+  HOME_DIR ? path.join(HOME_DIR, 'Applications/DevEco-Studio.app/Contents/tools') : '',
+  '/Applications/DevEco-Studio.app/Contents/tools'
+].filter(Boolean);
+const TS_CANDIDATES = [];
+for (const base of TOOL_ROOTS) {
+  for (const sub of ['hvigor/hvigor/node_modules/typescript', 'hvigor/hvigor-ohos-plugin/node_modules/typescript']) {
+    TS_CANDIDATES.push(path.join(base, sub));
+  }
+}
 const tsPath = TS_CANDIDATES.find((p) => fs.existsSync(p));
 if (!tsPath) {
-  console.error('未找到 TypeScript（需要本机安装 DevEco Studio）。');
+  console.error('未找到 TypeScript（需要 DevEco Studio 或官方 Command Line Tools；可用 FF_COMMANDLINE_TOOLS_DIR 指定）。');
   process.exit(2);
 }
 const require = createRequire(import.meta.url);
