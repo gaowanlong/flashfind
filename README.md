@@ -18,7 +18,7 @@
 | --- | --- |
 | 索引 | 系统 Picker 授权文件夹 → 首次全量扫描 → 之后 F5 增量更新（目录 mtime + 快照签名）；Shift+F5 完整重建 |
 | 即时搜索 | 输入 110ms 防抖；文件名 / 路径两种范围；相关度评分排序；命中片段高亮 |
-| 查询语法 | 普通词、引号短语、`-否定`、`name:`、`path:`、`ext:`、`kind:`、`size:`、`date:`、`after:`、`before:`；非法值降级为普通词并在界面提示 |
+| 查询语法 | 普通词、**空格分隔多关键词（AND，顺序无关，如 `年度 报告` 同时匹配文件名含两词的文件）**、引号短语（空格保留为字面短语）、`-否定`、`name:`、`path:`、`ext:`、`kind:`、`size:`、`date:`、`after:`、`before:`；非法值降级为普通词并在界面提示 |
 | 筛选 | 类型（文件夹/文档/图片/视频/音频/压缩包/代码/应用/其他）、修改时间（今天/近 7 天/近 30 天/今年）、大小（<1MB / 1–100MB / 100MB–1GB / >1GB）、索引位置 |
 | 排序 | 相关度、名称、修改时间、大小、类型；表头与下拉均可切换，重复点选切换升降序 |
 | 结果操作 | 双击或 `Enter` 打开文件（扩展名 MIME 映射 80+；文件夹交给文件管理器）、在文件管理器中定位、**复制文件**（剪贴板写入文件 URI，可直接粘贴到聊天窗口发送或在文件夹粘贴）、复制完整路径、复制文件名、右键菜单 |
@@ -128,7 +128,7 @@ FlashFind/
 ```
 
 `core/` 不导入任何系统 Kit，因此 `scripts/run-core-tests.mjs` 可以直接用 DevEco 自带的 TypeScript
-把 `.ets` 转成 CommonJS 在 Node 中运行（21 个用例，覆盖分类、排除、语法、过滤、排序、高亮、格式化与 60k 记录性能冒烟）。
+把 `.ets` 转成 CommonJS 在 Node 中运行（22 个用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化与 60k 记录性能冒烟）。
 
 ---
 
@@ -139,7 +139,7 @@ FlashFind/
 | `core/Models.ets` | 所有跨层数据契约 | 枚举与类全部显式声明类型，兼容 ArkTS 严格模式 |
 | `core/FileClassifier.ets` | 扩展名 → `FileKind`；`normalizeDirPath` / `dirOfPath` / `nameOfPath` / `joinPath` / `makeFileRecord`；顶层目录友好名（Desktop→桌面、Documents→文档、Downloads→下载） | 不跟随符号链接；末尾点 / 隐藏文件扩展名处理 |
 | `core/ExcludeRules.ets` | 规则规范化（trim、去尾部 `/`、反斜杠转 `/`）与 `ExcludeMatcher` | 名称类规则匹配任意层级同名目录；含 `/` 且非绝对路径按路径片段匹配；`isRecordExcluded` 从记录父目录逐级向上检查所有祖先 |
-| `core/QueryParser.ets` | 词法（引号保留空格、未闭合引号回退）、按前缀解析为 `QueryTerm[]`、非法值写入 `ParsedQuery.errors` | 子句间 AND；单个子句逗号列表 OR；支持中英文类型别名、`size:>100mb`/`1mb..100mb`/`10mb-100mb`、`date:today\|7d\|30d\|year\|YYYY-MM-DD` |
+| `core/QueryParser.ets` | 词法（空白分词：半角/全角空格、Tab、不换行空格；引号保留空格、未闭合引号回退）、按前缀解析为 `QueryTerm[]`、非法值写入 `ParsedQuery.errors` | 词与子句间 AND（顺序无关）；单个子句逗号列表 OR；支持中英文类型别名、`size:>100mb`/`1mb..100mb`/`10mb-100mb`、`date:today\|7d\|30d\|year\|YYYY-MM-DD` |
 | `core/SearchIndex.ets` | 路径↔整数 id；记录表 + 墓碑删除；文件名小写三元组倒排表；查询候选选择、过滤、评分、排序、截断 | 仅文件名模式且正向文本词长度 ≥ 3 时走三元组；任一必需词无三元组直接空结果；`limit = 300` 截断但 `total` 保留精确值；墓碑达阈值自动压缩 |
 | `core/Highlights.ets` | 仅对正向 `PLAIN / NAME / PATH` 词生成高亮区间，去重、排序、合并相邻/重叠区间，切成 `TextSegment[]` 供 `Text + Span` 着色 | 不区分大小写 |
 | `core/Formatters.ets` | `formatSize`、`formatNumber`、`formatListTime`（今天/昨天/同年省略年）、`formatFullTime`、`formatRelativeTime`、`friendlyPath`（`/storage/Users/currentUser`→`~`，仅展示用） | 展示路径缩写不影响真实路径与文件操作 |
@@ -552,8 +552,8 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 **发布新版本**：
 
 ```bash
-git tag v1.2.0 && git push origin v1.2.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
-gh release view v1.2.0                      # 查看附件与 URL
+git tag v1.3.0 && git push origin v1.3.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
+gh release view v1.3.0                      # 查看附件与 URL
 gh run watch                                # 或实时查看本次 Actions 日志
 ```
 
@@ -587,6 +587,6 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.2.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.3.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。

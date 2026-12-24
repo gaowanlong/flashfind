@@ -79,7 +79,8 @@ export function parseDayStart(text: string): number {
 }
 
 function isSpace(ch: string): boolean {
-  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\u3000';
+  // \s 覆盖半角/全角空格、Tab、换行、不换行空格 U+00A0、BOM 等所有空白字符
+  return /\s/.test(ch);
 }
 
 /**

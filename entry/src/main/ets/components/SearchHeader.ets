@@ -313,8 +313,8 @@ export struct SearchHeader {
 
         TextInput({
           text: this.query,
-          placeholder: this.matchPath ? '在完整路径中搜索，例如 项目/2026 报告' :
-            '搜索文件名，或输入 kind:image、size:>100mb'
+          placeholder: this.matchPath ? '搜索完整路径，空格分隔多个关键词同时匹配' :
+            '搜索文件名，空格分隔多个关键词同时匹配'
         })
           .id(SEARCH_INPUT_ID)
           .layoutWeight(1)

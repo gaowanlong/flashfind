@@ -3,6 +3,17 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每个版本的条目即 GitHub Release 说明的来源
 （发布说明文件见 `docs/release-notes-v<版本>.md`）。
 
+## [1.3.0] - 2026-12-24
+
+### 改进
+
+**空格分隔多关键词（AND）更明确、更稳健**
+
+- 搜索框直接提示多关键词用法：文件名范围占位符改为「搜索文件名，空格分隔多个关键词同时匹配」，路径范围同步更新；右侧详情「搜索语法」新增示例 `年度 报告` →「空格分隔多个关键词，需同时包含（与顺序无关）」
+- 分词规则统一为任意空白字符：半角空格、全角空格（U+3000）、Tab、换行，以及输入法/粘贴常见的不换行空格（U+00A0）与 BOM，避免复制关键词后带特殊空白导致搜不到
+- 语义保持不变并补充回归测试：空格分隔的多个普通词在文件名模式下要求**全部出现在文件名中**（顺序无关，如 `2026 年度` 可命中 `2026年度总结.xlsx`、`年度报告2026.pdf`）；可与非否定词、否定词（`-draft`）、`ext:` / `kind:` / `size:` / `date:` 子句及界面筛选任意组合；引号内的空格仍视为字面短语（`"annual report"` 不做拆分）；路径范围下每个词匹配完整路径
+- `scripts/run-core-tests.mjs` 新增「空格分隔多关键词」用例（顺序无关、多空格、Tab、全角空格、不换行空格、三词以上、组合否定与筛选、路径范围、高亮），22 项全部通过
+
 ## [1.2.0] - 2026-12-24
 
 ### 新增
@@ -99,6 +110,7 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
+[1.3.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.3.0
 [1.2.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.2.0
 [1.1.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.0.0

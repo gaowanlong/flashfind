@@ -60,6 +60,7 @@ const SHORTCUTS: Shortcut[] = [
 ];
 
 const SYNTAX_TIPS: SyntaxTip[] = [
+  new SyntaxTip('年度 报告', '空格分隔多个关键词，需同时包含（与顺序无关）'),
   new SyntaxTip('kind:image size:>100mb', '大图片'),
   new SyntaxTip('ext:pdf,docx date:7d', '近 7 天的文档'),
   new SyntaxTip('path:项目/2026 报告', '在路径中限定范围'),

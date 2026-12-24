@@ -49,7 +49,7 @@
 3. **申请 Profile**：开发者中心「ID、证书和Profile → Profile → 添加」→ 应用选
    **FlashFind 闪搜**（支持设备含 PC/2in1）→ 类型 **Developer ID** → 选第 2 步的证书 → 下载保存为
    `signing/flashfind-developerid.p7b`。
-4. 运行 `scripts/sign-app.sh` → 产物 `dist/flashfind-<版本>-signed.app`（当前为 `flashfind-1.2.0-signed.app`；脚本会自动构建 API 26 HAP、
+4. 运行 `scripts/sign-app.sh` → 产物 `dist/flashfind-<版本>-signed.app`（当前为 `flashfind-1.3.0-signed.app`；脚本会自动构建 API 26 HAP、
    依次签 HAP、打 `.app`、签 `.app`、校验）。
 
 前提：已安装 DevEco Studio 26.0.1+（SDK API 26，`app_packing_tool.jar` 支持 `--mode installer`）；

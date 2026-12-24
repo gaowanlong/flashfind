@@ -275,6 +275,28 @@ test('路径模式：按完整路径搜索，相关度分层', () => {
   ok(res.hits[0].record.name.toLowerCase().includes('report'));
 });
 
+test('空格分隔多关键词：AND、顺序无关、多种空白、组合筛选', () => {
+  const idx = newIndex();
+  // 文件名模式：两个词都出现在文件名中即命中，顺序无关
+  deepEq(names(search(idx, 'report pdf')).sort(), ['annual-report-2026.pdf']);
+  deepEq(names(search(idx, 'pdf report')).sort(), ['annual-report-2026.pdf'], '顺序无关');
+  deepEq(names(search(idx, 'report draft')).sort(), ['report-draft.docx']);
+  deepEq(names(search(idx, 'draft report')).sort(), ['report-draft.docx'], '顺序无关');
+  eq(search(idx, 'annual report pdf 2026').total, 1, '三个以上关键词 AND');
+  eq(search(idx, 'report    pdf').total, 1, '连续多个空格');
+  eq(search(idx, 'report\tpdf').total, 1, 'Tab 分隔');
+  eq(search(idx, 'report\u3000pdf').total, 1, '全角空格分隔');
+  eq(search(idx, 'report\u00a0pdf').total, 1, '不换行空格分隔（输入法/粘贴常见）');
+  eq(search(idx, 'report 不存在').total, 0, '任一关键词不满足即不命中');
+  eq(search(idx, 'report pdf -annual').total, 0, '与否定词组合');
+  eq(search(idx, 'report pdf ext:pdf').total, 1, '与扩展名筛选组合');
+  // 文件名范围只匹配文件名；路径范围才匹配目录
+  eq(search(idx, '设计稿 首页').total, 0, '文件名模式不匹配目录词');
+  deepEq(names(search(idx, '设计稿 首页', { matchPath: true })), ['首页 Banner.png'], '路径模式两词都在路径中');
+  eq(search(idx, '"annual report"').total, 0, '引号内空格仍是短语，不做 AND');
+  eq(search(idx, 'report pdf').hits[0].highlights.length, 2, '两个关键词都高亮');
+});
+
 test('多词 AND、引号短语、name:/path:/否定', () => {
   const idx = newIndex();
   eq(search(idx, 'report pdf').total, 1, '文件名模式：仅 annual-report-2026.pdf 同时命中');
