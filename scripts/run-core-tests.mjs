@@ -295,6 +295,15 @@ test('空格分隔多关键词：AND、顺序无关、多种空白、组合筛�
   deepEq(names(search(idx, '设计稿 首页', { matchPath: true })), ['首页 Banner.png'], '路径模式两词都在路径中');
   eq(search(idx, '"annual report"').total, 0, '引号内空格仍是短语，不做 AND');
   eq(search(idx, 'report pdf').hits[0].highlights.length, 2, '两个关键词都高亮');
+  // 大小写、首尾/多余空格、空关键词（空格串 / 空引号）均不做无效词
+  deepEq(names(search(idx, '  REPORT   PDF  ')).sort(), ['annual-report-2026.pdf'], '大小写不敏感 + 首尾多余空格');
+  eq(search(idx, '   ').total, FILES.length, '纯空格查询视为空查询，返回全部文件');
+  eq(search(idx, '\t\u3000  ').total, FILES.length, 'Tab/全角空格纯空白查询');
+  eq(search(idx, '""').total, FILES.length, '空引号视为空关键词');
+  eq(search(idx, 'report "" pdf').total, 1, '空引号不参与 AND');
+  const parsedSpaces = Q.parseQuery('   report   pdf   ', NOW);
+  eq(parsedSpaces.terms.length, 2, '多余空格不产生空 token');
+  deepEq(parsedSpaces.terms.map((t) => t.text), ['report', 'pdf']);
 });
 
 test('多词 AND、引号短语、name:/path:/否定', () => {
