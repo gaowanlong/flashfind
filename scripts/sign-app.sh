@@ -175,15 +175,15 @@ UNSIGNED="$ROOT/entry/build/default/outputs/default/entry-default-unsigned.hap"
 # ---------- 4. 构建未签名 HAP（可选） ----------
 if [ "$SKIP_BUILD" != 1 ]; then
   say "构建未签名 HAP（$TOOLCHAIN_NAME · SDK API $API_VER · release）..."
-  BUILD_LOG="$ROOT/entry/build/hvigor-build.log"
-  mkdir -p "$(dirname "$BUILD_LOG")"
+  # 日志不能放在 entry/build 下：hvigor 构建开始时会重建该目录，导致日志文件被删除
+  BUILD_LOG="$ROOT/hvigor-build.log"
   if ! "$HVIGOR" assembleHap --mode module -p product=default -p module=entry@default -p buildMode=release \
       --no-daemon >"$BUILD_LOG" 2>&1; then
     echo "--- hvigor 构建日志（末尾 40 行，完整日志 $BUILD_LOG）---" >&2
-    tail -40 "$BUILD_LOG" >&2 || true
+    [ -f "$BUILD_LOG" ] && tail -40 "$BUILD_LOG" >&2 || true
     die "hvigor 构建失败（确认工具链为 26.0.1+ / SDK API 26，且 build-profile.json5 的 SDK 版本为 \"26.0.1\"）"
   fi
-  tail -3 "$BUILD_LOG"
+  [ -f "$BUILD_LOG" ] && tail -3 "$BUILD_LOG" || true
 fi
 [ -f "$UNSIGNED" ] || die "找不到未签名产物 $UNSIGNED（先去掉 --skip-build 构建一次）"
 
