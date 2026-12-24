@@ -12,12 +12,18 @@ import { FileKind } from '../core/Models';
 
 // 背景与容器
 export const C_BG: Resource = $r('app.color.bg');
+export const C_BG_GRAD_START: Resource = $r('app.color.bg_grad_start');
+export const C_BG_GRAD_END: Resource = $r('app.color.bg_grad_end');
 export const C_SURFACE: Resource = $r('app.color.surface');
 export const C_SURFACE_2: Resource = $r('app.color.surface_2');
 export const C_SURFACE_3: Resource = $r('app.color.surface_3');
 export const C_SIDEBAR: Resource = $r('app.color.sidebar');
+export const C_SIDEBAR_GRAD_START: Resource = $r('app.color.sidebar_grad_start');
+export const C_SIDEBAR_GRAD_END: Resource = $r('app.color.sidebar_grad_end');
 export const C_DETAIL: Resource = $r('app.color.detail');
 export const C_ELEVATED: Resource = $r('app.color.elevated');
+export const C_SELECTED_GRAD_START: Resource = $r('app.color.selected_grad_start');
+export const C_SELECTED_GRAD_END: Resource = $r('app.color.selected_grad_end');
 
 // 描边与分隔线
 export const C_BORDER: Resource = $r('app.color.border');
@@ -32,9 +38,12 @@ export const C_TEXT_4: Resource = $r('app.color.text_4');
 export const C_TEXT_META: Resource = $r('app.color.text_meta');
 export const C_TEXT_KBD: Resource = $r('app.color.text_kbd');
 
-// 强调色（蓝）
+// 强调色（蓝紫渐变体系）
 export const C_ACCENT: Resource = $r('app.color.accent');
 export const C_ACCENT_DARK: Resource = $r('app.color.accent_dark');
+export const C_ACCENT_2: Resource = $r('app.color.accent_2');
+export const C_ACCENT_GRAD_START: Resource = $r('app.color.accent_grad_start');
+export const C_ACCENT_GRAD_END: Resource = $r('app.color.accent_grad_end');
 export const C_ACCENT_SOFT: Resource = $r('app.color.accent_soft');
 export const C_ACCENT_BORDER: Resource = $r('app.color.accent_border');
 export const C_ACCENT_SUB: Resource = $r('app.color.accent_sub');
@@ -74,6 +83,8 @@ export const C_SHADOW_ACCENT: Resource = $r('app.color.shadow_accent');
 export const C_SHADOW_KNOB: Resource = $r('app.color.shadow_knob');
 export const C_SHADOW_FOCUS: Resource = $r('app.color.shadow_focus');
 export const C_SHADOW_BOX: Resource = $r('app.color.shadow_box');
+export const C_SHADOW_CARD: Resource = $r('app.color.shadow_card');
+export const C_SHADOW_FLOAT: Resource = $r('app.color.shadow_float');
 
 /** 文件类型徽标背景色（随深浅色模式自动切换） */
 export function kindBadgeBg(kind: FileKind): Resource {
@@ -125,3 +136,4 @@ export function kindBadgeFg(kind: FileKind): Resource {
 
 export const FONT_NUM: string = 'HarmonyOS Sans';
 export const SEARCH_INPUT_ID: string = 'flashfind_global_search_input';
+export const RENAME_INPUT_ID: string = 'flashfind_rename_input';

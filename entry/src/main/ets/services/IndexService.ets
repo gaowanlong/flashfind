@@ -1,4 +1,6 @@
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import {
   DirCacheEntry,
   ExcludeChangeResult,
@@ -16,7 +18,8 @@ import {
 } from '../core/Models';
 import { SearchIndex } from '../core/SearchIndex';
 import { ExcludeMatcher, DEFAULT_EXCLUDES, normalizeExcludeRule } from '../core/ExcludeRules';
-import { joinPath, nameOfPath, normalizeDirPath, rootDisplayName, stableHash } from '../core/FileClassifier';
+import { joinPath, makeFileRecord, nameOfPath, normalizeDirPath, rootDisplayName, stableHash } from '../core/FileClassifier';
+import { validateNewName } from '../core/RenameRules';
 import { FileSystemScanner, ScanHooks, ScanOutput, ScanRequest } from './FileSystemScanner';
 import { PermissionOutcome, PermissionService } from './PermissionService';
 import { IndexPersistence, LoadResult, PersistedSnapshot } from './Persistence';
@@ -36,6 +39,15 @@ export class AddRootResult {
   persistent: boolean = false;
   message: string = '';
   root: IndexRoot | null = null;
+}
+
+export class RenameResult {
+  ok: boolean = false;
+  message: string = '';
+  /** 重命名后的新记录（同时已写入内存索引与缓存） */
+  renamed: FileRecord | null = null;
+  /** 重命名成功但索引缓存写盘失败时为 false，界面据此给出提示 */
+  saved: boolean = true;
 }
 
 let scanProgressSeq: number = 0;
@@ -102,6 +114,7 @@ export class IndexService {
         const outcome: PermissionOutcome = await PermissionService.activateRead(root.uri);
         if (outcome.ok) {
           root.error = '';
+          root.writable = outcome.writable;
           if (root.status !== RootStatus.EMPTY) {
             root.status = RootStatus.READY;
           }
@@ -154,6 +167,7 @@ export class IndexService {
     copy.fileCount = root.fileCount;
     copy.folderCount = root.folderCount;
     copy.persistent = root.persistent;
+    copy.writable = root.writable === true;
     copy.status = root.status;
     copy.error = root.error;
     return copy;
@@ -281,6 +295,7 @@ export class IndexService {
     root.status = RootStatus.EMPTY;
     const outcome: PermissionOutcome = await PermissionService.persistRead(cleanUri);
     root.persistent = outcome.ok;
+    root.writable = outcome.writable;
     this.roots.push(root);
     if (!outcome.ok) {
       this.pushIssue(new IndexIssue('persist_' + root.id, Date.now(), IssueCode.PERSIST_FAILED, path,
@@ -333,6 +348,7 @@ export class IndexService {
     }
     root.uri = cleanUri;
     root.persistent = outcome.ok;
+    root.writable = outcome.writable;
     root.status = RootStatus.EMPTY;
     root.error = outcome.ok ? '' : '未能持久化授权';
     this.clearIssuesForRoot(root.id);
@@ -376,6 +392,233 @@ export class IndexService {
     }
     this.persist();
     return true;
+  }
+
+  // ------------------------------------------------------------------
+  // 重命名（真实改名 + 索引与缓存同步更新）
+  // ------------------------------------------------------------------
+
+  private describeRenameError(error: Object, newName: string): string {
+    const err: BusinessError = error as BusinessError;
+    const code: number = err.code === undefined ? -1 : err.code;
+    const detail: string = err.message === undefined ? '' : err.message;
+    if (code === 13900012 || code === 13900001 || code === 201) {
+      return '没有重命名权限：请在「索引设置」中对所在文件夹点「重新授权」后再试';
+    }
+    if (code === 13900002) {
+      return '原文件或文件夹已不存在，请按 F5 刷新索引后重试';
+    }
+    if (code === 13900015) {
+      return '同一目录下已存在名为「' + newName + '」的项目';
+    }
+    if (code === 13900030) {
+      return '名称过长（最多 255 字节）';
+    }
+    if (code === 13900027) {
+      return '所在位置是只读文件系统，无法重命名';
+    }
+    return '重命名失败' + (detail.length > 0 ? '：' + detail : '');
+  }
+
+  /** 被重命名的目录本身或内部不能包含已添加的索引位置，否则会让该位置路径失效 */
+  private conflictingRootFor(rec: FileRecord): IndexRoot | null {
+    if (!rec.isDir) {
+      return null;
+    }
+    for (let i = 0; i < this.roots.length; i++) {
+      const root: IndexRoot = this.roots[i];
+      if (root.path === rec.path || root.path.startsWith(rec.path + '/')) {
+        return root;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 把内存索引与目录快照从旧路径迁移到新路径：
+   *   - 文件：移除旧记录、写入新记录（类型 / 扩展名 / 高亮键随之更新）；
+   *   - 文件夹：整棵子树记录按新前缀重建，目录快照的 key 与 path 同步迁移；
+   *   - 父目录快照删除，下一次增量扫描会自然刷新该目录的签名。
+   */
+  private applyRenameToIndex(rec: FileRecord, newPath: string): FileRecord {
+    const oldPath: string = rec.path;
+    let renamed: FileRecord;
+    if (rec.isDir) {
+      const all: FileRecord[] = this.index.exportRecords();
+      const movedRecords: FileRecord[] = [];
+      for (let i = 0; i < all.length; i++) {
+        const item: FileRecord = all[i];
+        if (item.path === oldPath || item.path.startsWith(oldPath + '/')) {
+          const nextPath: string = newPath + item.path.substring(oldPath.length);
+          movedRecords.push(makeFileRecord(nextPath, item.isDir, item.size, item.mtime, item.rootId));
+        }
+      }
+      this.index.removeByPrefix(oldPath);
+      for (let i = 0; i < movedRecords.length; i++) {
+        this.index.addRecord(movedRecords[i]);
+      }
+
+      const keys: string[] = [];
+      this.dirCaches.forEach((entry: DirCacheEntry, key: string) => {
+        if (key === oldPath || key.startsWith(oldPath + '/')) {
+          keys.push(key);
+        }
+      });
+      const movedCaches: DirCacheEntry[] = [];
+      for (let i = 0; i < keys.length; i++) {
+        const key: string = keys[i];
+        const entry: DirCacheEntry | undefined = this.dirCaches.get(key);
+        if (entry !== undefined) {
+          this.dirCaches.delete(key);
+          entry.path = newPath + key.substring(oldPath.length);
+          movedCaches.push(entry);
+        }
+      }
+      for (let i = 0; i < movedCaches.length; i++) {
+        this.dirCaches.set(movedCaches[i].path, movedCaches[i]);
+      }
+
+      const existing: FileRecord | null = this.index.getRecord(newPath);
+      renamed = existing !== null ? existing :
+        makeFileRecord(newPath, true, 0, rec.mtime, rec.rootId);
+    } else {
+      renamed = makeFileRecord(newPath, false, rec.size, rec.mtime, rec.rootId);
+      this.index.removePath(oldPath);
+      this.index.addRecord(renamed);
+    }
+    // 父目录 mtime 与子项列表已变化：移除其快照，下次 F5 增量扫描会重新列举该目录
+    this.dirCaches.delete(rec.dir);
+    return renamed;
+  }
+
+  /** 系统授权拒绝直接修改目录项（rename 返回无权限）时的错误码判断 */
+  private isRenameDenied(error: Object): boolean {
+    const err: BusinessError = error as BusinessError;
+    const code: number = err.code === undefined ? -1 : err.code;
+    return code === 13900012 || code === 13900001 || code === 201;
+  }
+
+  /**
+   * 直接 rename 被系统授权拒绝时的文件回退：同目录复制为新名称 → 校验大小一致 → 删除原文件。
+   * 仅用于“改名”（不做跨目录移动）；任一步失败都会尽量回滚，保证原文件不被误删。
+   * 返回空字符串表示成功，否则为给用户看的错误信息。
+   */
+  private async renameFileByCopy(oldPath: string, newPath: string): Promise<string> {
+    try {
+      await fs.copyFile(oldPath, newPath);
+    } catch (error) {
+      if (this.isRenameDenied(error as Object)) {
+        return '没有重命名权限：请在「索引设置」中对所在文件夹点「重新授权」后再试';
+      }
+      const err: BusinessError = error as BusinessError;
+      return '重命名失败' + (err.message !== undefined && err.message.length > 0 ? '：' + err.message : '');
+    }
+    let sameSize: boolean = false;
+    try {
+      sameSize = fs.statSync(oldPath).size === fs.statSync(newPath).size;
+    } catch (error) {
+      sameSize = false;
+    }
+    if (!sameSize) {
+      try {
+        fs.unlinkSync(newPath);
+      } catch (error) {
+      }
+      return '重命名失败：复制后的文件大小与原文件不一致，已取消操作';
+    }
+    try {
+      await fs.unlink(oldPath);
+    } catch (error) {
+      try {
+        fs.unlinkSync(newPath);
+      } catch (rollbackError) {
+      }
+      if (this.isRenameDenied(error as Object)) {
+        return '没有重命名权限：请在「索引设置」中对所在文件夹点「重新授权」后再试';
+      }
+      const err: BusinessError = error as BusinessError;
+      return '重命名失败：无法删除原文件' + (err.message !== undefined && err.message.length > 0 ? '（' + err.message + '）' : '');
+    }
+    return '';
+  }
+
+  /**
+   * 重命名索引中的文件 / 文件夹。
+   * 仅允许在用户已授权（并具备写入能力）的索引位置内操作；不会移动文件位置。
+   * 优先使用系统 rename（原子操作）；部分设备上文件夹授权只允许读写文件内容、不允许改目录项时，
+   * 文件会回退为“同目录复制 + 校验 + 删除原文件”，文件夹则提示到文件管理器中处理。
+   */
+  async renameRecord(oldPath: string, newName: string): Promise<RenameResult> {
+    const result: RenameResult = new RenameResult();
+    if (this.scanning) {
+      result.message = '正在更新索引，请稍候再重命名';
+      return result;
+    }
+    const rec: FileRecord | null = this.index.getRecord(oldPath);
+    if (rec === null) {
+      result.message = '该项目已不在索引中，请按 F5 刷新索引后重试';
+      return result;
+    }
+    const invalid: string = validateNewName(newName, rec.name);
+    if (invalid.length > 0) {
+      result.message = invalid;
+      return result;
+    }
+    const blocking: IndexRoot | null = this.conflictingRootFor(rec);
+    if (blocking !== null) {
+      result.message = '该文件夹包含已添加的索引位置「' + blocking.name + '」，请先在索引设置中调整后再重命名';
+      return result;
+    }
+    const newPath: string = joinPath(rec.dir, newName);
+    const caseOnlyRename: boolean = newPath.toLowerCase() === oldPath.toLowerCase();
+    if (!caseOnlyRename) {
+      let exists: boolean = false;
+      try {
+        exists = fs.accessSync(newPath);
+      } catch (error) {
+        exists = false;
+      }
+      if (exists) {
+        result.message = '同一目录下已存在名为「' + newName + '」的项目';
+        return result;
+      }
+    }
+    try {
+      fs.renameSync(oldPath, newPath);
+    } catch (error) {
+      if (this.isRenameDenied(error as Object)) {
+        if (rec.isDir) {
+          result.message = '当前系统授权不支持在闪搜内重命名文件夹，请打开所在位置后在文件管理器中重命名（其中的文件可在此直接重命名）';
+          return result;
+        }
+        if (caseOnlyRename) {
+          result.message = '当前系统授权不支持仅修改名称大小写，请改为其他名称或在文件管理器中操作';
+          return result;
+        }
+        const fallbackError: string = await this.renameFileByCopy(oldPath, newPath);
+        if (fallbackError.length > 0) {
+          result.message = fallbackError;
+          return result;
+        }
+      } else {
+        result.message = this.describeRenameError(error as Object, newName);
+        return result;
+      }
+    }
+    try {
+      const moved: FileRecord = this.applyRenameToIndex(rec, newPath);
+      result.saved = this.persist();
+      result.ok = true;
+      result.renamed = moved;
+      return result;
+    } catch (error) {
+      // 极端情况：文件已改名但索引更新异常，提示用户重建索引以恢复一致
+      const err: BusinessError = error as BusinessError;
+      result.message = '已重命名文件，但更新索引失败' + (err.message ? '：' + err.message : '') +
+        '，请按 F5 刷新索引';
+      result.ok = true;
+      return result;
+    }
   }
 
   /** 某根目录的增量扫描是否具备缓存条件 */

@@ -23,19 +23,37 @@ import {
   TimeFilter
 } from '../core/Models';
 import { parseQuery } from '../core/QueryParser';
-import { formatNumber } from '../core/Formatters';
+import { formatNumber, friendlyPath } from '../core/Formatters';
+import { renameSelectionEnd, validateNewName } from '../core/RenameRules';
 import { Notice, NoticeAction, NoticeTone } from '../common/Notice';
 import {
   C_ACCENT,
+  C_ACCENT_BORDER,
+  C_ACCENT_DISABLED,
+  C_ACCENT_GRAD_END,
+  C_ACCENT_GRAD_START,
   C_ACCENT_SOFT,
   C_AMBER,
-  C_BG,
+  C_BG_GRAD_END,
+  C_BG_GRAD_START,
+  C_BORDER,
+  C_BORDER_SOFT,
+  C_FILL_1,
+  C_FILL_2,
+  C_ON_ACCENT,
+  C_OVERLAY,
+  C_RED,
+  C_SHADOW_CARD,
+  C_SHADOW_FLOAT,
+  C_SURFACE,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
+  C_TEXT_4,
+  RENAME_INPUT_ID,
   SEARCH_INPUT_ID
 } from '../common/Theme';
-import { AddRootResult, IndexService, InitResult } from '../services/IndexService';
+import { AddRootResult, IndexService, InitResult, RenameResult } from '../services/IndexService';
 import { ScanHooks } from '../services/FileSystemScanner';
 import { PermissionService } from '../services/PermissionService';
 import { ActionResult, FileActions } from '../services/FileActions';
@@ -53,8 +71,8 @@ import { SettingsPanel } from '../components/SettingsPanel';
 
 const SEARCH_DEBOUNCE_MS: number = 110;
 const CLOCK_TICK_MS: number = 30000;
-const SIDEBAR_WIDTH: number = 232;
-const DETAIL_WIDTH: number = 340;
+const SIDEBAR_WIDTH: number = 240;
+const DETAIL_WIDTH: number = 376;
 
 /**
  * 闪搜 FlashFind 主页面（鸿蒙 PC / 2in1）
@@ -108,10 +126,19 @@ struct Index {
   @State dismissedIds: string[] = [];
   @State extraNotices: Notice[] = [];
 
+  // 重命名弹窗状态
+  @State renameOpen: boolean = false;
+  @State renameTarget: FileRecord | null = null;
+  @State renameValue: string = '';
+  @State renameError: string = '';
+  @State renameBusy: boolean = false;
+  @State renameFocused: boolean = false;
+
   private service: IndexService | null = null;
   private abilityContext: common.UIAbilityContext | null = null;
   private debounceTimer: number = -1;
   private clockTimer: number = -1;
+  private renameController: TextInputController = new TextInputController();
 
   // ------------------------------------------------------------------
   // 生命周期
@@ -428,6 +455,129 @@ struct Index {
   }
 
   // ------------------------------------------------------------------
+  // 重命名
+  // ------------------------------------------------------------------
+
+  private rootIsReadOnly(rootId: string): boolean {
+    for (let i = 0; i < this.roots.length; i++) {
+      if (this.roots[i].id === rootId) {
+        return this.roots[i].persistent && !this.roots[i].writable;
+      }
+    }
+    return false;
+  }
+
+  private openRename(rec: FileRecord): void {
+    if (this.scanning) {
+      this.toast('正在更新索引，请稍候再重命名');
+      return;
+    }
+    if (this.rootIsReadOnly(rec.rootId)) {
+      this.toast('当前索引位置是只读授权，请到「索引设置」点「重新授权」后再重命名');
+      return;
+    }
+    this.renameTarget = rec;
+    this.renameValue = rec.name;
+    this.renameError = '';
+    this.renameBusy = false;
+    this.renameFocused = false;
+    this.renameOpen = true;
+    const selectEnd: number = renameSelectionEnd(rec.name, rec.isDir);
+    setTimeout(() => {
+      try {
+        focusControl.requestFocus(RENAME_INPUT_ID);
+      } catch (error) {
+        // 输入框尚未挂载时忽略
+      }
+      // 焦点建立后再设置选区：默认选中主文件名（不选扩展名），方便直接输入新名称
+      setTimeout(() => {
+        if (!this.renameOpen) {
+          return;
+        }
+        try {
+          this.renameController.setTextSelection(0, selectEnd);
+        } catch (error) {
+          // 输入框已卸载时忽略
+        }
+      }, 80);
+    }, 90);
+  }
+
+  private closeRename(): void {
+    if (this.renameBusy) {
+      return;
+    }
+    this.renameOpen = false;
+    this.renameTarget = null;
+    this.renameError = '';
+    this.renameFocused = false;
+    this.focusSearch();
+  }
+
+  /** 当前实时校验错误：服务端失败信息优先，其次静态规则；未修改时不报错 */
+  private renameLiveError(): string {
+    if (this.renameError.length > 0) {
+      return this.renameError;
+    }
+    const target: FileRecord | null = this.renameTarget;
+    if (target === null || this.renameValue === target.name) {
+      return '';
+    }
+    return validateNewName(this.renameValue, target.name);
+  }
+
+  private renameCanSubmit(): boolean {
+    const target: FileRecord | null = this.renameTarget;
+    if (target === null || this.renameBusy) {
+      return false;
+    }
+    return validateNewName(this.renameValue, target.name).length === 0;
+  }
+
+  private async confirmRename(): Promise<void> {
+    const svc: IndexService | null = this.service;
+    const target: FileRecord | null = this.renameTarget;
+    if (svc === null || target === null || this.renameBusy) {
+      return;
+    }
+    const newName: string = this.renameValue;
+    const invalid: string = validateNewName(newName, target.name);
+    if (invalid.length > 0) {
+      this.renameError = invalid;
+      return;
+    }
+    this.renameBusy = true;
+    this.renameError = '';
+    try {
+      const res: RenameResult = await svc.renameRecord(target.path, newName);
+      if (!res.ok) {
+        this.renameError = res.message.length > 0 ? res.message : '重命名失败，请稍后重试';
+        return;
+      }
+      this.renameOpen = false;
+      this.renameTarget = null;
+      this.renameBusy = false;
+      this.renameError = '';
+      if (res.renamed !== null) {
+        this.setSelection(res.renamed);
+      }
+      this.runSearch();
+      if (res.message.length > 0) {
+        this.toast(res.message);
+      } else if (!res.saved) {
+        this.toast('已重命名为「' + newName + '」，但索引缓存写入失败，重启后请按 F5 刷新');
+      } else {
+        this.toast('已重命名为「' + newName + '」');
+      }
+    } catch (error) {
+      const err: BusinessError = error as BusinessError;
+      this.renameError = '重命名失败：' + (err.message !== undefined && err.message.length > 0 ? err.message : '未知错误');
+    } finally {
+      this.renameBusy = false;
+    }
+  }
+
+  // ------------------------------------------------------------------
   // 键盘快捷键
   // ------------------------------------------------------------------
 
@@ -477,8 +627,12 @@ struct Index {
       return true;
     }
 
-    // Esc：关闭设置 → 清空搜索 → 取消选中
+    // Esc：关闭重命名 → 关闭设置 → 清空搜索 → 取消选中
     if (code === KeyCode.KEYCODE_ESCAPE) {
+      if (this.renameOpen) {
+        this.closeRename();
+        return true;
+      }
       if (this.settingsOpen) {
         this.settingsOpen = false;
         return true;
@@ -496,8 +650,23 @@ struct Index {
       return false;
     }
 
+    // 重命名弹窗打开时，其余按键交给输入框处理，避免误触结果列表
+    if (this.renameOpen) {
+      return false;
+    }
+
     // 设置面板打开时，其余快捷键不穿透，避免误触结果列表
     if (this.settingsOpen) {
+      return false;
+    }
+
+    // F2：重命名选中项
+    if (code === KeyCode.KEYCODE_F2) {
+      const current: FileRecord | null = this.selected;
+      if (current !== null) {
+        this.openRename(current);
+        return true;
+      }
       return false;
     }
 
@@ -1032,42 +1201,62 @@ struct Index {
   // 局部视图
   // ------------------------------------------------------------------
 
+  private renameTitle(): string {
+    const target: FileRecord | null = this.renameTarget;
+    return target !== null && target.isDir ? '重命名文件夹' : '重命名文件';
+  }
+
+  private renameDirLabel(): string {
+    const target: FileRecord | null = this.renameTarget;
+    return target !== null ? friendlyPath(target.dir) : '';
+  }
+
+  private renameOriginalLabel(): string {
+    const target: FileRecord | null = this.renameTarget;
+    return target !== null ? target.name : '';
+  }
+
   @Builder
   SummaryBar() {
     Row() {
       if (this.scanning) {
         LoadingProgress()
-          .width(13)
-          .height(13)
+          .width(14)
+          .height(14)
           .color(C_ACCENT)
         Text(this.progress !== null ?
           '正在索引「' + this.progress.rootName + '」… 已发现 ' + formatNumber(this.progress.filesSeen) + ' 项' :
           '正在更新索引…')
-          .fontSize(12)
-          .fontColor(C_TEXT_2)
-          .margin({ left: 6 })
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_TEXT)
+          .margin({ left: 8 })
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.query.trim().length > 0 || this.hasActiveFilter()) {
           Text('· 当前显示 ' + formatNumber(this.total) + ' 个匹配项')
             .fontSize(12)
-            .fontColor(C_TEXT_2)
-            .margin({ left: 4 })
+            .fontColor(C_TEXT_3)
+            .margin({ left: 5 })
             .maxLines(1)
         }
       } else if (this.query.trim().length > 0 || this.hasActiveFilter()) {
         Text('找到 ' + formatNumber(this.total) + ' 个匹配项')
-          .fontSize(12.5)
-          .fontWeight(FontWeight.Medium)
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
           .fontColor(C_TEXT)
-        Text('用时 ' + this.elapsedMs.toFixed(1) + ' ms')
-          .fontSize(11.5)
-          .fontColor(C_TEXT_3)
+        Text(this.elapsedMs.toFixed(1) + ' ms')
+          .fontSize(10.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_ACCENT)
+          .backgroundColor(C_ACCENT_SOFT)
+          .borderRadius(6)
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
           .margin({ left: 8 })
       } else {
         Text('共索引 ' + formatNumber(this.totalIndexed) + ' 项')
-          .fontSize(12.5)
-          .fontWeight(FontWeight.Medium)
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
           .fontColor(C_TEXT)
         Text('最近修改优先 · 按 F5 更新索引')
           .fontSize(11.5)
@@ -1085,24 +1274,41 @@ struct Index {
 
       Blank()
 
+      if (this.selected !== null && !this.scanning) {
+        Row() {
+          Image($r('app.media.ic_edit'))
+            .width(11)
+            .height(11)
+            .fillColor(C_TEXT_3)
+          Text('F2 重命名')
+            .fontSize(11)
+            .fontColor(C_TEXT_3)
+            .margin({ left: 4 })
+        }
+        .alignItems(VerticalAlign.Center)
+        .margin({ right: 10 })
+      }
+
       if (this.activeRootId.length > 0) {
         Row() {
           Text('位置：' + this.rootNameFor(this.activeRootId))
             .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
             .fontColor(C_ACCENT)
             .maxLines(1)
-            .constraintSize({ maxWidth: 160 })
+            .constraintSize({ maxWidth: 168 })
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.ic_close'))
             .width(10)
             .height(10)
             .fillColor(C_ACCENT)
-            .margin({ left: 5 })
+            .margin({ left: 6 })
         }
-        .height(24)
-        .padding({ left: 9, right: 8 })
+        .height(26)
+        .padding({ left: 10, right: 8 })
         .backgroundColor(C_ACCENT_SOFT)
-        .borderRadius(7)
+        .border({ width: 1, color: C_ACCENT_BORDER })
+        .borderRadius(13)
         .alignItems(VerticalAlign.Center)
         .onClick(() => {
           this.selectRoot('');
@@ -1111,9 +1317,178 @@ struct Index {
       }
     }
     .width('100%')
-    .height(26)
-    .margin({ bottom: 8 })
+    .height(28)
+    .margin({ bottom: 10 })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  RenameOverlay() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(C_OVERLAY)
+        .onClick(() => {
+          this.closeRename();
+        })
+
+      Column() {
+        Row() {
+          Stack() {
+            Image($r('app.media.ic_edit'))
+              .width(20)
+              .height(20)
+              .fillColor(C_ON_ACCENT)
+          }
+          .width(44)
+          .height(44)
+          .borderRadius(14)
+          .linearGradient({
+            angle: 135,
+            colors: [[C_ACCENT_GRAD_START, 0.0], [C_ACCENT_GRAD_END, 1.0]]
+          })
+          .shadow({ radius: 14, color: C_SHADOW_CARD, offsetY: 5 })
+
+          Column() {
+            Text(this.renameTitle())
+              .fontSize(17.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(C_TEXT)
+            Text('所在位置：' + this.renameDirLabel())
+              .fontSize(11.5)
+              .fontColor(C_TEXT_3)
+              .margin({ top: 3 })
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .margin({ left: 13, right: 10 })
+
+          Stack() {
+            Image($r('app.media.ic_close'))
+              .width(13)
+              .height(13)
+              .fillColor(C_TEXT_3)
+          }
+          .width(30)
+          .height(30)
+          .borderRadius(9)
+          .backgroundColor(C_FILL_1)
+          .onClick(() => {
+            this.closeRename();
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text('新名称')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_TEXT_2)
+          .width('100%')
+          .margin({ top: 22, bottom: 8 })
+
+        TextInput({
+          text: this.renameValue,
+          controller: this.renameController,
+          placeholder: '输入新的文件或文件夹名称'
+        })
+          .id(RENAME_INPUT_ID)
+          .width('100%')
+          .height(46)
+          .fontSize(15)
+          .fontColor(C_TEXT)
+          .placeholderColor(C_TEXT_4)
+          .placeholderFont({ size: 14 })
+          .backgroundColor(C_FILL_1)
+          .borderRadius(12)
+          .border({
+            width: 1.5,
+            color: this.renameLiveError().length > 0 ? C_RED :
+              (this.renameFocused ? C_ACCENT : C_BORDER)
+          })
+          .padding({ left: 14, right: 14 })
+          .caretColor(C_ACCENT)
+          .enterKeyType(EnterKeyType.Done)
+          .onChange((value: string) => {
+            this.renameValue = value;
+            if (this.renameError.length > 0) {
+              this.renameError = '';
+            }
+          })
+          .onFocus(() => {
+            this.renameFocused = true;
+          })
+          .onBlur(() => {
+            this.renameFocused = false;
+          })
+          .onSubmit((enterKey: EnterKeyType) => {
+            this.confirmRename();
+          })
+
+        if (this.renameLiveError().length > 0) {
+          Text(this.renameLiveError())
+            .fontSize(12)
+            .fontColor(C_RED)
+            .lineHeight(17)
+            .width('100%')
+            .margin({ top: 9 })
+        } else {
+          Text('原名称：' + this.renameOriginalLabel() + ' · Enter 确认，Esc 取消')
+            .fontSize(11.5)
+            .fontColor(C_TEXT_3)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 9 })
+        }
+
+        Row() {
+          Text('取消')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(C_TEXT_2)
+            .textAlign(TextAlign.Center)
+            .height(42)
+            .layoutWeight(1)
+            .backgroundColor(C_SURFACE)
+            .border({ width: 1, color: C_BORDER })
+            .borderRadius(11)
+            .onClick(() => {
+              this.closeRename();
+            })
+
+          Text(this.renameBusy ? '重命名中…' : '重命名')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(C_ON_ACCENT)
+            .textAlign(TextAlign.Center)
+            .height(42)
+            .layoutWeight(1)
+            .backgroundColor(this.renameCanSubmit() ? C_ACCENT : C_ACCENT_DISABLED)
+            .borderRadius(11)
+            .margin({ left: 10 })
+            .onClick(() => {
+              this.confirmRename();
+            })
+        }
+        .width('100%')
+        .margin({ top: 22 })
+      }
+      .width(484)
+      .padding({ left: 24, right: 24, top: 22, bottom: 22 })
+      .backgroundColor(C_SURFACE)
+      .borderRadius(22)
+      .border({ width: 1, color: C_BORDER_SOFT })
+      .shadow({ radius: 48, color: C_SHADOW_FLOAT, offsetY: 18 })
+      .onClick(() => {
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   // ------------------------------------------------------------------
@@ -1188,7 +1563,7 @@ struct Index {
               })
             }
             .width('100%')
-            .padding({ left: 20, right: 20, top: 10 })
+            .padding({ left: 20, right: 14, top: 8 })
           }
 
           Column() {
@@ -1219,6 +1594,9 @@ struct Index {
                 onCopyFile: (rec: FileRecord) => {
                   this.copyFile(rec);
                 },
+                onRename: (rec: FileRecord) => {
+                  this.openRename(rec);
+                },
                 onSortClick: (column: SortBy) => {
                   this.pickSort(column);
                 }
@@ -1248,19 +1626,19 @@ struct Index {
           }
           .width('100%')
           .layoutWeight(1)
-          .padding({ left: 20, right: 20, top: 12, bottom: 18 })
+          .padding({ left: 20, right: 14, top: 10, bottom: 16 })
           .onClick(() => {
-            if (!this.settingsOpen) {
+            if (!this.settingsOpen && !this.renameOpen) {
               this.focusSearch();
             }
           })
         }
         .layoutWeight(1)
         .height('100%')
-        .backgroundColor(C_BG)
+        .backgroundColor(Color.Transparent)
 
         DetailPanel({
-          record: this.selected,
+          record: $selected,
           rootName: this.selectedRootName,
           nowMs: this.nowMs,
           onOpen: (rec: FileRecord) => {
@@ -1278,6 +1656,9 @@ struct Index {
           onCopyName: (rec: FileRecord) => {
             this.copyName(rec);
           },
+          onRename: (rec: FileRecord) => {
+            this.openRename(rec);
+          },
           onClose: () => {
             this.setSelection(null);
           }
@@ -1287,6 +1668,10 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+      .linearGradient({
+        angle: 145,
+        colors: [[C_BG_GRAD_START, 0.0], [C_BG_GRAD_END, 1.0]]
+      })
 
       if (this.settingsOpen) {
         SettingsPanel({
@@ -1331,10 +1716,14 @@ struct Index {
           }
         })
       }
+
+      if (this.renameOpen) {
+        this.RenameOverlay()
+      }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(C_BG)
+    .backgroundColor(C_BG_GRAD_END)
     .onKeyEvent((event: KeyEvent) => {
       if (this.handleKey(event)) {
         event.stopPropagation();

@@ -7,11 +7,24 @@ import { normalizeDirPath } from '../core/FileClassifier';
 export class PermissionOutcome {
   ok: boolean;
   message: string;
+  /** 授权模式是否包含写入 / 重命名能力（用于结果区右键重命名） */
+  writable: boolean;
 
-  constructor(ok: boolean, message: string = '') {
+  constructor(ok: boolean, message: string = '', writable: boolean = false) {
     this.ok = ok;
     this.message = message;
+    this.writable = writable;
   }
+}
+
+/**
+ * 持久化/激活时依次尝试的授权模式：优先申请「读写」，失败降级为只读。
+ * （CREATE / DELETE / RENAME 模式按系统文档仅支持临时授权，不能持久化，因此这里不申请。）
+ */
+function accessModes(): number[] {
+  const read: number = fileShare.OperationMode.READ_MODE;
+  const write: number = fileShare.OperationMode.WRITE_MODE;
+  return [read | write, read];
 }
 
 /**
@@ -91,52 +104,74 @@ export class PermissionService {
     return 'file://docs' + encoded.join('/');
   }
 
+  /**
+   * 持久化目录授权：优先申请「读取 + 写入」（支持右键重命名），
+   * 若设备/ROM 拒绝了写入模式则降级为只读，保证搜索主流程不受影响。
+   */
   static async persistRead(uriText: string): Promise<PermissionOutcome> {
     if (!PermissionService.canPersist()) {
       return new PermissionOutcome(false, '设备不支持持久化授权');
     }
-    try {
-      const policy: fileShare.PolicyInfo = {
-        uri: uriText,
-        operationMode: fileShare.OperationMode.READ_MODE
-      };
-      await fileShare.persistPermission([policy]);
-      return new PermissionOutcome(true);
-    } catch (error) {
-      const err: BusinessError = error as BusinessError;
-      return new PermissionOutcome(false, err.message ? err.message : '持久化授权失败');
+    const modes: number[] = accessModes();
+    let lastMessage: string = '';
+    for (let i = 0; i < modes.length; i++) {
+      const mode: number = modes[i];
+      try {
+        const policy: fileShare.PolicyInfo = {
+          uri: uriText,
+          operationMode: mode
+        };
+        await fileShare.persistPermission([policy]);
+        const writable: boolean = (mode & fileShare.OperationMode.WRITE_MODE) !== 0;
+        return new PermissionOutcome(true, '', writable);
+      } catch (error) {
+        const err: BusinessError = error as BusinessError;
+        lastMessage = err.message ? err.message : '持久化授权失败';
+      }
     }
+    return new PermissionOutcome(false, lastMessage, false);
   }
 
   static async activateRead(uriText: string): Promise<PermissionOutcome> {
     if (!PermissionService.canPersist()) {
       return new PermissionOutcome(false, '设备不支持持久化授权');
     }
-    try {
-      const policy: fileShare.PolicyInfo = {
-        uri: uriText,
-        operationMode: fileShare.OperationMode.READ_MODE
-      };
-      await fileShare.activatePermission([policy]);
-      return new PermissionOutcome(true);
-    } catch (error) {
-      const err: BusinessError = error as BusinessError;
-      return new PermissionOutcome(false, err.message ? err.message : '持久化授权已失效');
+    const modes: number[] = accessModes();
+    let lastMessage: string = '';
+    for (let i = 0; i < modes.length; i++) {
+      const mode: number = modes[i];
+      try {
+        const policy: fileShare.PolicyInfo = {
+          uri: uriText,
+          operationMode: mode
+        };
+        await fileShare.activatePermission([policy]);
+        const writable: boolean = (mode & fileShare.OperationMode.WRITE_MODE) !== 0;
+        return new PermissionOutcome(true, '', writable);
+      } catch (error) {
+        const err: BusinessError = error as BusinessError;
+        lastMessage = err.message ? err.message : '持久化授权已失效';
+      }
     }
+    return new PermissionOutcome(false, lastMessage, false);
   }
 
   static async revokeRead(uriText: string): Promise<void> {
     if (!PermissionService.canPersist()) {
       return;
     }
-    try {
-      const policy: fileShare.PolicyInfo = {
-        uri: uriText,
-        operationMode: fileShare.OperationMode.READ_MODE
-      };
-      await fileShare.revokePermission([policy]);
-    } catch (error) {
-      // 回收失败不阻塞用户操作：本地索引与授权记录仍会被移除
+    const modes: number[] = accessModes();
+    for (let i = 0; i < modes.length; i++) {
+      try {
+        const policy: fileShare.PolicyInfo = {
+          uri: uriText,
+          operationMode: modes[i]
+        };
+        await fileShare.revokePermission([policy]);
+        return;
+      } catch (error) {
+        // 该模式未持久化时继续尝试下一种
+      }
     }
   }
 }

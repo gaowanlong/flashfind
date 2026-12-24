@@ -215,6 +215,8 @@ export class IndexRoot {
   folderCount: number = 0;
   /** 是否已把 Picker 临时授权持久化 */
   persistent: boolean = true;
+  /** 持久化授权是否同时包含写入 / 重命名能力（支持在结果里右键重命名） */
+  writable: boolean = false;
   status: RootStatus = RootStatus.EMPTY;
   error: string = '';
 }

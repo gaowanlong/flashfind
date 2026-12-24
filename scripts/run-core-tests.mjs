@@ -63,6 +63,7 @@ const Q = require(path.join(OUT_DIR, 'QueryParser.js'));
 const S = require(path.join(OUT_DIR, 'SearchIndex.js'));
 const H = require(path.join(OUT_DIR, 'Highlights.js'));
 const F = require(path.join(OUT_DIR, 'Formatters.js'));
+const R = require(path.join(OUT_DIR, 'RenameRules.js'));
 
 let passed = 0;
 const failures = [];
@@ -442,6 +443,55 @@ test('Formatters', () => {
   eq(F.formatListTime(NOW - DAY, NOW), '昨天 10:30');
   eq(F.friendlyPath('/storage/Users/currentUser/Desktop/a.txt'), '~/Desktop/a.txt');
   eq(F.friendlyPath('/data/x'), '/data/x');
+});
+
+// ---------- 重命名规则 ----------
+test('重命名：UTF-8 字节长度（ASCII / 中文 / 代理对 emoji）', () => {
+  eq(R.utf8ByteLength('a.pdf'), 5);
+  eq(R.utf8ByteLength('报告.pdf'), 10);
+  eq(R.utf8ByteLength('😀'), 4);
+  eq(R.utf8ByteLength(''), 0);
+});
+
+test('重命名：名称校验覆盖空、空白、分隔符、控制字符与长度', () => {
+  eq(R.validateNewName('2026 年度总结.pdf', '2026 年度报告.pdf'), '');
+  eq(R.validateNewName('', 'a.pdf'), '名称不能为空');
+  eq(R.validateNewName('   ', 'a.pdf'), '名称不能全为空格');
+  eq(R.validateNewName('  a.pdf ', 'a.pdf'), '名称首尾不能有空格');
+  eq(R.validateNewName('a.pdf', 'a.pdf'), '名称未变化');
+  eq(R.validateNewName('.', 'a.pdf'), '名称不能为 . 或 ..');
+  eq(R.validateNewName('..', 'a.pdf'), '名称不能为 . 或 ..');
+  ok(R.validateNewName('a/b.pdf', 'a.pdf').includes('/'));
+  ok(R.validateNewName('a\\b.pdf', 'a.pdf').includes('\\'));
+  eq(R.validateNewName('a\u0001b.pdf', 'a.pdf'), '名称不能包含控制字符');
+  eq(R.validateNewName('a\u007fb.pdf', 'a.pdf'), '名称不能包含控制字符');
+  // 255 字节以内合法；超过则提示过长
+  const okName = 'a'.repeat(251) + '.txt';
+  eq(R.utf8ByteLength(okName), 255);
+  eq(R.validateNewName(okName, 'x.txt'), '');
+  const longName = 'a'.repeat(252) + '.txt';
+  ok(R.validateNewName(longName, 'x.txt').includes('名称过长'));
+  // 中文每字 3 字节：85 个中文合法，86 个超长
+  ok(R.validateNewName('报'.repeat(85), 'x.txt') === '');
+  ok(R.validateNewName('报'.repeat(86), 'x.txt').includes('名称过长'));
+});
+
+test('重命名：默认选中范围保留扩展名（文件选主名、文件夹全选）', () => {
+  eq(R.renameSelectionEnd('2025年度报告.pdf', false), 8);
+  eq(R.renameSelectionEnd('archive.tar.gz', false), 11);
+  eq(R.renameSelectionEnd('.gitignore', false), 10);
+  eq(R.renameSelectionEnd('README', false), 6);
+  eq(R.renameSelectionEnd('设计稿', true), 3);
+});
+
+test('SearchIndex.getRecord：按路径读取存活记录，删除后返回 null', () => {
+  const idx = newIndex();
+  const path = '/storage/Users/currentUser/Desktop/Reports/annual-report-2026.pdf';
+  const rec = idx.getRecord(path);
+  ok(rec !== null && rec.name === 'annual-report-2026.pdf');
+  eq(idx.getRecord('/nope/x.pdf'), null);
+  idx.removePath(path);
+  eq(idx.getRecord(path), null);
 });
 
 // ---------- 性能冒烟 ----------

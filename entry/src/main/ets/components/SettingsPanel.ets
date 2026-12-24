@@ -324,9 +324,10 @@ export struct SettingsPanel {
       .alignItems(VerticalAlign.Center)
 
       if (root.persistent) {
-        Text('只读授权已持久化，应用重启后自动激活')
+        Text(root.writable ? '读写授权已持久化（支持搜索与重命名），应用重启后自动激活' :
+          '只读授权已持久化；重命名需点「重新授权」，应用重启后自动激活')
           .fontSize(11)
-          .fontColor(C_TEXT_4)
+          .fontColor(root.writable ? C_TEXT_4 : C_AMBER)
           .width('100%')
           .margin({ top: 4 })
       } else {

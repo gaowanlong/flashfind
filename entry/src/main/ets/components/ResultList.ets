@@ -4,6 +4,7 @@ import {
   C_ARROW_MUTED,
   C_BORDER,
   C_BORDER_SOFT,
+  C_SHADOW_CARD,
   C_SURFACE,
   C_SURFACE_2,
   C_TEXT_3
@@ -35,6 +36,8 @@ export struct ResultList {
   onCopyName: (rec: FileRecord) => void = () => {
   };
   onCopyFile: (rec: FileRecord) => void = () => {
+  };
+  onRename: (rec: FileRecord) => void = () => {
   };
   onSortClick: (sortBy: SortBy) => void = () => {
   };
@@ -69,7 +72,7 @@ export struct ResultList {
       Row() {
         Row()
           .width(3)
-          .margin({ right: 9 })
+          .margin({ right: 10 })
         Text('名称')
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
@@ -97,7 +100,7 @@ export struct ResultList {
               .rotate({ angle: this.sortDesc ? 180 : 0 })
           }
         }
-        .width(122)
+        .width(96)
         .alignItems(VerticalAlign.Center)
         .onClick(() => {
           this.onSortClick(SortBy.MTIME);
@@ -117,7 +120,7 @@ export struct ResultList {
               .rotate({ angle: this.sortDesc ? 180 : 0 })
           }
         }
-        .width(76)
+        .width(60)
         .justifyContent(FlexAlign.End)
         .alignItems(VerticalAlign.Center)
         .onClick(() => {
@@ -125,8 +128,8 @@ export struct ResultList {
         })
       }
       .width('100%')
-      .height(38)
-      .padding({ left: 9, right: 14 })
+      .height(40)
+      .padding({ left: 12, right: 16 })
       .alignItems(VerticalAlign.Center)
       .backgroundColor(C_SURFACE_2)
       .border({ width: { bottom: 1 }, color: C_BORDER_SOFT })
@@ -143,7 +146,8 @@ export struct ResultList {
               onReveal: this.onReveal,
               onCopyPath: this.onCopyPath,
               onCopyName: this.onCopyName,
-              onCopyFile: this.onCopyFile
+              onCopyFile: this.onCopyFile,
+              onRename: this.onRename
             })
           }
         }, (hit: SearchHit) => hit.record.path)
@@ -152,14 +156,15 @@ export struct ResultList {
       .layoutWeight(1)
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.None)
-      .divider({ strokeWidth: 0.5, color: C_BORDER_SOFT, startMargin: 52, endMargin: 14 })
+      .divider({ strokeWidth: 0.5, color: C_BORDER_SOFT, startMargin: 60, endMargin: 16 })
       .cachedCount(8)
     }
     .width('100%')
     .layoutWeight(1)
     .backgroundColor(C_SURFACE)
-    .borderRadius(14)
+    .borderRadius(18)
     .border({ width: 1, color: C_BORDER })
+    .shadow({ radius: 24, color: C_SHADOW_CARD, offsetY: 6 })
     .clip(true)
   }
 }

@@ -8,15 +8,18 @@ import {
 import {
   C_ACCENT,
   C_ACCENT_DARK,
+  C_ACCENT_GRAD_END,
+  C_ACCENT_GRAD_START,
   C_ACCENT_SOFT,
   C_BORDER,
   C_BORDER_INPUT,
   C_BORDER_SOFT,
   C_DETAIL,
   C_FILL_1,
-  C_HOVER,
   C_ON_ACCENT,
+  C_SHADOW_CARD,
   C_SURFACE,
+  C_SURFACE_2,
   C_SURFACE_3,
   C_TEXT,
   C_TEXT_2,
@@ -51,6 +54,7 @@ const SHORTCUTS: Shortcut[] = [
   new Shortcut('Ctrl K', '聚焦搜索框'),
   new Shortcut('↑ / ↓', '切换选中项'),
   new Shortcut('Enter', '打开文件'),
+  new Shortcut('F2', '重命名选中项'),
   new Shortcut('Ctrl Enter', '在文件管理器中显示'),
   new Shortcut('Ctrl C', '复制文件（可直接粘贴发送）'),
   new Shortcut('Ctrl Shift C', '复制完整路径'),
@@ -69,7 +73,7 @@ const SYNTAX_TIPS: SyntaxTip[] = [
 
 @Component
 export struct DetailPanel {
-  @Prop record: FileRecord | null = null;
+  @Link record: FileRecord | null;
   @Prop rootName: string = '';
   @Prop nowMs: number = 0;
   onOpen: (rec: FileRecord) => void = () => {
@@ -81,6 +85,8 @@ export struct DetailPanel {
   onCopyPath: (rec: FileRecord) => void = () => {
   };
   onCopyName: (rec: FileRecord) => void = () => {
+  };
+  onRename: (rec: FileRecord) => void = () => {
   };
   onClose: () => void = () => {
   };
@@ -103,19 +109,20 @@ export struct DetailPanel {
     }
     .width(size)
     .height(size)
-    .borderRadius(size * 0.27)
+    .borderRadius(size * 0.28)
     .backgroundColor(kindBadgeBg(rec.kind))
   }
 
   @Builder
-  MetaRow(label: string, value: string) {
+  MetaRow(label: string, value: string, last: boolean) {
     Row() {
       Text(label)
         .fontSize(12)
         .fontColor(C_TEXT_3)
-        .width(64)
+        .width(62)
       Text(value)
         .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
         .fontColor(C_TEXT)
         .layoutWeight(1)
         .maxLines(2)
@@ -123,54 +130,104 @@ export struct DetailPanel {
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .margin({ bottom: 10 })
+    .margin({ bottom: last ? 0 : 9 })
+  }
+
+  @Builder
+  HeaderBar(showRename: boolean, rec: FileRecord | null) {
+    Row() {
+      Text('详细信息')
+        .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(C_TEXT_3)
+        .letterSpacing(0.5)
+        .layoutWeight(1)
+
+      if (showRename && rec !== null) {
+        Row() {
+          Image($r('app.media.ic_edit'))
+            .width(12)
+            .height(12)
+            .fillColor(C_ACCENT)
+          Text('重命名')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(C_ACCENT)
+            .margin({ left: 4 })
+        }
+        .height(28)
+        .padding({ left: 8, right: 9 })
+        .borderRadius(9)
+        .backgroundColor(C_ACCENT_SOFT)
+        .alignItems(VerticalAlign.Center)
+        .margin({ right: 7 })
+        .onClick(() => {
+          if (rec !== null) {
+            this.onRename(rec);
+          }
+        })
+      }
+
+      Stack() {
+        Image($r('app.media.ic_close'))
+          .width(13)
+          .height(13)
+          .fillColor(C_TEXT_3)
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(9)
+      .backgroundColor(C_FILL_1)
+      .onClick(() => {
+        this.onClose();
+      })
+    }
+    .width('100%')
+    .height(32)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 18, right: 14, top: 14, bottom: 6 })
   }
 
   @Builder
   SelectedView(rec: FileRecord) {
+    this.HeaderBar(true, rec)
+
     Scroll() {
       Column() {
+        // 文件身份卡：徽标 + 名称 + 类型
         Row() {
-          Text('详细信息')
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(C_TEXT_2)
-            .layoutWeight(1)
-          Stack() {
-            Image($r('app.media.ic_close'))
-              .width(13)
-              .height(13)
-              .fillColor(C_TEXT_3)
+          this.Badge(rec, 54)
+          Column() {
+            Text(rec.name)
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(C_TEXT)
+              .lineHeight(23)
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Row() {
+              Text(fileTypeText(rec))
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(C_ACCENT_DARK)
+                .backgroundColor(C_ACCENT_SOFT)
+                .borderRadius(6)
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .maxLines(1)
+            }
+            .margin({ top: 7 })
           }
-          .width(26)
-          .height(26)
-          .borderRadius(8)
-          .backgroundColor(C_FILL_1)
-          .onClick(() => {
-            this.onClose();
-          })
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .margin({ left: 14 })
         }
         .width('100%')
-        .height(30)
-        .margin({ bottom: 16 })
-
-        this.Badge(rec, 58)
-
-        Text(rec.name)
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(C_TEXT)
-          .lineHeight(23)
-          .maxLines(4)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .margin({ top: 14 })
-
-        Text(fileTypeText(rec))
-          .fontSize(12)
-          .fontColor(C_TEXT_3)
-          .margin({ top: 5 })
-          .width('100%')
+        .alignItems(VerticalAlign.Top)
+        .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+        .backgroundColor(C_SURFACE_2)
+        .borderRadius(16)
+        .border({ width: 1, color: C_BORDER_SOFT })
 
         Row() {
           Row() {
@@ -179,16 +236,20 @@ export struct DetailPanel {
               .height(15)
               .fillColor(C_ON_ACCENT)
               .margin({ right: 6 })
-            Text(rec.isDir ? '打开' : '打开')
+            Text('打开')
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(C_ON_ACCENT)
           }
-          .height(38)
+          .height(42)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-          .backgroundColor(C_ACCENT)
-          .borderRadius(10)
+          .borderRadius(12)
+          .linearGradient({
+            angle: 135,
+            colors: [[C_ACCENT_GRAD_START, 0.0], [C_ACCENT_GRAD_END, 1.0]]
+          })
+          .shadow({ radius: 10, color: C_SHADOW_CARD, offsetY: 4 })
           .onClick(() => {
             this.onOpen(rec);
           })
@@ -204,37 +265,37 @@ export struct DetailPanel {
               .fontWeight(FontWeight.Medium)
               .fontColor(C_TEXT_2)
           }
-          .height(38)
+          .height(42)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
           .backgroundColor(C_SURFACE)
           .border({ width: 1, color: C_BORDER_INPUT })
-          .borderRadius(10)
-          .margin({ left: 8 })
+          .borderRadius(12)
+          .margin({ left: 9 })
           .onClick(() => {
             this.onReveal(rec);
           })
         }
         .width('100%')
-        .margin({ top: 16 })
+        .margin({ top: 12 })
 
         Row() {
           Row() {
             Image($r('app.media.ic_copy'))
-              .width(13)
-              .height(13)
+              .width(12)
+              .height(12)
               .fillColor(C_ACCENT)
-              .margin({ right: 5 })
+              .margin({ right: 4 })
             Text(rec.isDir ? '复制文件夹' : '复制文件')
-              .fontSize(12.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(C_ACCENT)
               .maxLines(1)
           }
-          .height(32)
+          .height(36)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-          .borderRadius(8)
+          .borderRadius(10)
           .backgroundColor(C_ACCENT_SOFT)
           .onClick(() => {
             this.onCopyFile(rec);
@@ -242,64 +303,76 @@ export struct DetailPanel {
 
           Row() {
             Image($r('app.media.ic_copy'))
-              .width(13)
-              .height(13)
+              .width(12)
+              .height(12)
               .fillColor(C_TEXT_3)
-              .margin({ right: 5 })
+              .margin({ right: 4 })
             Text('复制路径')
-              .fontSize(12.5)
+              .fontSize(12)
               .fontColor(C_TEXT_2)
               .maxLines(1)
           }
-          .height(32)
+          .height(36)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-          .borderRadius(8)
-          .backgroundColor(C_HOVER)
-          .margin({ left: 8 })
+          .borderRadius(10)
+          .backgroundColor(C_FILL_1)
+          .margin({ left: 7 })
           .onClick(() => {
             this.onCopyPath(rec);
           })
 
           Row() {
             Image($r('app.media.ic_copy'))
-              .width(13)
-              .height(13)
+              .width(12)
+              .height(12)
               .fillColor(C_TEXT_3)
-              .margin({ right: 5 })
+              .margin({ right: 4 })
             Text('复制文件名')
-              .fontSize(12.5)
+              .fontSize(12)
               .fontColor(C_TEXT_2)
               .maxLines(1)
           }
-          .height(32)
+          .height(36)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-          .borderRadius(8)
-          .backgroundColor(C_HOVER)
-          .margin({ left: 8 })
+          .borderRadius(10)
+          .backgroundColor(C_FILL_1)
+          .margin({ left: 7 })
           .onClick(() => {
             this.onCopyName(rec);
           })
         }
         .width('100%')
-        .margin({ top: 10 })
+        .margin({ top: 8 })
 
-        Divider()
-          .color(C_BORDER_SOFT)
-          .strokeWidth(1)
-          .margin({ top: 18, bottom: 16 })
+        Text('文件信息')
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_TEXT_4)
+          .letterSpacing(0.8)
+          .width('100%')
+          .margin({ top: 20, bottom: 8 })
 
-        this.MetaRow('类型', fileTypeText(rec))
-        this.MetaRow('大小', rec.isDir ? '—（文件夹）' : formatSize(rec.size, false))
-        this.MetaRow('修改时间', formatFullTime(rec.mtime))
-        this.MetaRow('索引位置', this.rootName.length > 0 ? this.rootName : '未知位置')
+        Column() {
+          this.MetaRow('类型', fileTypeText(rec), false)
+          this.MetaRow('大小', rec.isDir ? '—（文件夹）' : formatSize(rec.size, false), false)
+          this.MetaRow('修改时间', formatFullTime(rec.mtime), false)
+          this.MetaRow('索引位置', this.rootName.length > 0 ? this.rootName : '未知位置', true)
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+        .backgroundColor(C_SURFACE_2)
+        .borderRadius(14)
+        .border({ width: 1, color: C_BORDER_SOFT })
 
         Text('完整路径')
-          .fontSize(12)
-          .fontColor(C_TEXT_3)
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_TEXT_4)
+          .letterSpacing(0.8)
           .width('100%')
-          .margin({ top: 4, bottom: 7 })
+          .margin({ top: 16, bottom: 7 })
 
         Text(rec.path)
           .fontSize(12)
@@ -308,32 +381,36 @@ export struct DetailPanel {
           .copyOption(CopyOptions.LocalDevice)
           .wordBreak(WordBreak.BREAK_ALL)
           .width('100%')
-          .padding(10)
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
           .backgroundColor(C_SURFACE_3)
-          .borderRadius(10)
+          .border({ width: 1, color: C_BORDER_SOFT })
+          .borderRadius(12)
 
         Row() {
           Image($r('app.media.ic_info'))
-            .width(13)
-            .height(13)
-            .fillColor(C_TEXT_4)
-            .margin({ right: 5 })
-          Text('文件保留在原位置，闪搜只建立索引，不移动也不修改文件；复制文件后可直接粘贴到聊天窗口发送。')
+            .width(14)
+            .height(14)
+            .fillColor(C_ACCENT)
+            .margin({ top: 1, right: 7 })
+          Text('文件保留在原位置，闪搜只建立索引、不改动文件内容；右键或按 F2 可直接重命名，复制文件后可直接粘贴到聊天窗口发送。')
             .fontSize(11.5)
             .fontColor(C_TEXT_3)
-            .lineHeight(17)
+            .lineHeight(18)
             .layoutWeight(1)
         }
         .width('100%')
         .alignItems(VerticalAlign.Top)
-        .margin({ top: 14 })
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .backgroundColor(C_SURFACE_2)
+        .borderRadius(12)
+        .margin({ top: 12 })
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 18, bottom: 20 })
+      .padding({ left: 18, right: 18, top: 6, bottom: 18 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
-    .height('100%')
+    .layoutWeight(1)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.None)
     .align(Alignment.Top)
@@ -341,32 +418,29 @@ export struct DetailPanel {
 
   @Builder
   EmptyView() {
+    this.HeaderBar(false, null)
+
     Scroll() {
       Column() {
-        Text('详细信息')
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(C_TEXT_2)
-          .width('100%')
-
         Column() {
           Stack() {
             Image($r('app.media.ic_search'))
-              .width(25)
-              .height(25)
+              .width(27)
+              .height(27)
               .fillColor(C_ACCENT)
           }
-          .width(58)
-          .height(58)
-          .borderRadius(18)
+          .width(64)
+          .height(64)
+          .borderRadius(20)
           .backgroundColor(C_ACCENT_SOFT)
+          .shadow({ radius: 16, color: C_SHADOW_CARD, offsetY: 5 })
 
           Text('选择一个文件查看详情')
-            .fontSize(14.5)
-            .fontWeight(FontWeight.Medium)
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
             .fontColor(C_TEXT)
-            .margin({ top: 14 })
-          Text('双击或按 Enter 打开；按 Ctrl + C 复制文件，可直接粘贴发送。')
+            .margin({ top: 15 })
+          Text('双击或按 Enter 打开；按 F2 重命名，Ctrl + C 复制文件，可直接粘贴发送。')
             .fontSize(12)
             .fontColor(C_TEXT_3)
             .lineHeight(18)
@@ -374,12 +448,8 @@ export struct DetailPanel {
             .margin({ top: 6 })
         }
         .width('100%')
-        .padding({ top: 26, bottom: 22 })
+        .padding({ left: 10, right: 10, top: 14, bottom: 20 })
         .alignItems(HorizontalAlign.Center)
-
-        Divider()
-          .color(C_BORDER_SOFT)
-          .strokeWidth(1)
 
         Text('快捷键')
           .fontSize(11.5)
@@ -387,32 +457,37 @@ export struct DetailPanel {
           .fontColor(C_TEXT_4)
           .letterSpacing(0.8)
           .width('100%')
-          .margin({ top: 16, bottom: 8 })
+          .margin({ bottom: 8 })
 
-        ForEach(SHORTCUTS, (item: Shortcut) => {
-          Row() {
-            Text(item.desc)
-              .fontSize(12.5)
-              .fontColor(C_TEXT_2)
-              .layoutWeight(1)
-            Text(item.keys)
-              .fontSize(10.5)
-              .fontColor(C_TEXT_KBD)
-              .backgroundColor(C_FILL_1)
-              .border({ width: 1, color: C_BORDER })
-              .borderRadius(5)
-              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-              .maxLines(1)
-          }
-          .width('100%')
-          .height(31)
-          .alignItems(VerticalAlign.Center)
-        }, (item: Shortcut) => item.keys)
-
-        Divider()
-          .color(C_BORDER_SOFT)
-          .strokeWidth(1)
-          .margin({ top: 12, bottom: 14 })
+        Column() {
+          ForEach(SHORTCUTS, (item: Shortcut) => {
+            Row() {
+              Text(item.desc)
+                .fontSize(12.5)
+                .fontColor(C_TEXT_2)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(item.keys)
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(C_TEXT_KBD)
+                .backgroundColor(C_SURFACE)
+                .border({ width: 1, color: C_BORDER })
+                .borderRadius(6)
+                .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                .maxLines(1)
+            }
+            .width('100%')
+            .height(32)
+            .alignItems(VerticalAlign.Center)
+          }, (item: Shortcut) => item.keys)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .backgroundColor(C_SURFACE_2)
+        .borderRadius(14)
+        .border({ width: 1, color: C_BORDER_SOFT })
 
         Text('搜索语法')
           .fontSize(11.5)
@@ -420,7 +495,7 @@ export struct DetailPanel {
           .fontColor(C_TEXT_4)
           .letterSpacing(0.8)
           .width('100%')
-          .margin({ bottom: 8 })
+          .margin({ top: 18, bottom: 8 })
 
         ForEach(SYNTAX_TIPS, (tip: SyntaxTip) => {
           Column() {
@@ -437,19 +512,20 @@ export struct DetailPanel {
               .width('100%')
           }
           .width('100%')
-          .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .backgroundColor(C_SURFACE_3)
-          .borderRadius(9)
+          .padding({ left: 11, right: 11, top: 8, bottom: 8 })
+          .backgroundColor(C_SURFACE_2)
+          .border({ width: 1, color: C_BORDER_SOFT })
+          .borderRadius(10)
           .margin({ bottom: 7 })
           .alignItems(HorizontalAlign.Start)
         }, (tip: SyntaxTip) => tip.syntax)
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 18, bottom: 20 })
+      .padding({ left: 18, right: 18, top: 6, bottom: 18 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
-    .height('100%')
+    .layoutWeight(1)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.None)
     .align(Alignment.Top)
@@ -457,15 +533,31 @@ export struct DetailPanel {
 
   build() {
     Column() {
-      if (this.record !== null) {
-        this.SelectedView(this.record)
-      } else {
-        this.EmptyView()
+      Column() {
+        if (this.record !== null) {
+          // 以路径 / 修改时间 / 大小 / 根目录名为键：选中项变化时重建详情子树，
+          // 避免 @Builder 按值传参导致的子节点不刷新。
+          ForEach([this.record], (rec: FileRecord) => {
+            Column() {
+              this.SelectedView(rec)
+            }
+            .width('100%')
+            .layoutWeight(1)
+          }, (rec: FileRecord) => rec.path + '|' + rec.mtime + '|' + rec.size + '|' + this.rootName)
+        } else {
+          this.EmptyView()
+        }
       }
+      .width('100%')
+      .layoutWeight(1)
+      .backgroundColor(C_DETAIL)
+      .borderRadius(20)
+      .border({ width: 1, color: C_BORDER_SOFT })
+      .shadow({ radius: 24, color: C_SHADOW_CARD, offsetY: 6 })
+      .clip(true)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(C_DETAIL)
-    .border({ width: { left: 1 }, color: C_BORDER_SOFT })
+    .padding({ left: 0, right: 16, top: 14, bottom: 16 })
   }
 }

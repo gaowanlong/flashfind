@@ -2,16 +2,18 @@ import { IndexRoot, RootStatus, ScanProgress } from '../core/Models';
 import { formatNumber, formatRelativeTime, friendlyPath } from '../core/Formatters';
 import {
   C_ACCENT,
+  C_ACCENT_BORDER,
   C_ACCENT_DASHED_BORDER,
+  C_ACCENT_GRAD_END,
+  C_ACCENT_GRAD_START,
   C_ACCENT_SOFT,
   C_ACCENT_SUB,
   C_AMBER,
   C_AMBER_BG,
   C_AMBER_STRONG,
   C_BORDER_SOFT,
-  C_ELEVATED,
+  C_FILL_1,
   C_FILL_2,
-  C_FILL_3,
   C_GREEN,
   C_HOVER_SOFT,
   C_ICON_MUTED,
@@ -19,7 +21,9 @@ import {
   C_RED,
   C_RED_BG,
   C_SHADOW_ACCENT,
-  C_SIDEBAR,
+  C_SHADOW_CARD,
+  C_SIDEBAR_GRAD_END,
+  C_SIDEBAR_GRAD_START,
   C_SURFACE,
   C_TEXT,
   C_TEXT_2,
@@ -121,34 +125,37 @@ export struct Sidebar {
     Row() {
       Stack() {
         Image($r('app.media.ic_bolt'))
-          .width(19)
-          .height(19)
+          .width(20)
+          .height(20)
           .fillColor(C_ON_ACCENT)
       }
-      .width(34)
-      .height(34)
-      .borderRadius(10)
-      .backgroundColor(C_ACCENT)
-      .shadow({ radius: 8, color: C_SHADOW_ACCENT, offsetY: 3 })
+      .width(38)
+      .height(38)
+      .borderRadius(12)
+      .linearGradient({
+        angle: 135,
+        colors: [[C_ACCENT_GRAD_START, 0.0], [C_ACCENT_GRAD_END, 1.0]]
+      })
+      .shadow({ radius: 12, color: C_SHADOW_ACCENT, offsetY: 4 })
 
       Column() {
         Text('闪搜')
-          .fontSize(18)
+          .fontSize(18.5)
           .fontWeight(FontWeight.Bold)
           .fontColor(C_TEXT)
-          .letterSpacing(0.5)
+          .letterSpacing(0.6)
         Text('FLASHFIND')
           .fontSize(9)
           .fontWeight(FontWeight.Medium)
           .fontColor(C_TEXT_4)
-          .letterSpacing(1.6)
-          .margin({ top: 1 })
+          .letterSpacing(1.8)
+          .margin({ top: 2 })
       }
       .alignItems(HorizontalAlign.Start)
-      .margin({ left: 10 })
+      .margin({ left: 11 })
     }
     .width('100%')
-    .padding({ left: 18, right: 16, top: 18, bottom: 14 })
+    .padding({ left: 18, right: 16, top: 20, bottom: 16 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -158,9 +165,9 @@ export struct Sidebar {
       .fontSize(11)
       .fontWeight(FontWeight.Medium)
       .fontColor(C_TEXT_4)
-      .letterSpacing(0.8)
+      .letterSpacing(1)
       .width('100%')
-      .padding({ left: 10, top: 8, bottom: 8 })
+      .padding({ left: 10, top: 6, bottom: 8 })
   }
 
   @Builder
@@ -170,13 +177,13 @@ export struct Sidebar {
         Image($r('app.media.ic_grid'))
           .width(15)
           .height(15)
-          .fillColor(this.activeRootId === '' ? C_ACCENT : C_ICON_MUTED)
+          .fillColor(this.activeRootId === '' ? C_ON_ACCENT : C_ICON_MUTED)
       }
-      .width(28)
-      .height(28)
-      .borderRadius(8)
-      .backgroundColor(this.activeRootId === '' ? C_ELEVATED : C_FILL_3)
-      .margin({ right: 8 })
+      .width(30)
+      .height(30)
+      .borderRadius(10)
+      .backgroundColor(this.activeRootId === '' ? C_ACCENT : C_FILL_1)
+      .margin({ right: 9 })
 
       Column() {
         Text('全部位置')
@@ -199,10 +206,13 @@ export struct Sidebar {
         .fontColor(this.activeRootId === '' ? C_ACCENT : C_TEXT_3)
     }
     .width('100%')
-    .height(52)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(11)
-    .backgroundColor(this.activeRootId === '' ? C_ACCENT_SOFT : (this.hoverKey === '__all__' ? C_HOVER_SOFT : Color.Transparent))
+    .height(54)
+    .padding({ left: 8, right: 10 })
+    .borderRadius(14)
+    .backgroundColor(this.activeRootId === '' ? C_SURFACE :
+      (this.hoverKey === '__all__' ? C_HOVER_SOFT : Color.Transparent))
+    .border({ width: 1, color: this.activeRootId === '' ? C_ACCENT_BORDER : Color.Transparent })
+    .shadow(this.activeRootId === '' ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: '#00000000' })
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = '__all__';
@@ -222,13 +232,13 @@ export struct Sidebar {
         Image($r('app.media.ic_folder'))
           .width(16)
           .height(16)
-          .fillColor(this.activeRootId === root.id ? C_ACCENT : C_ICON_MUTED)
+          .fillColor(this.activeRootId === root.id ? C_ON_ACCENT : C_ICON_MUTED)
       }
-      .width(28)
-      .height(28)
-      .borderRadius(8)
-      .backgroundColor(this.activeRootId === root.id ? C_ELEVATED : C_FILL_3)
-      .margin({ right: 8 })
+      .width(30)
+      .height(30)
+      .borderRadius(10)
+      .backgroundColor(this.activeRootId === root.id ? C_ACCENT : C_FILL_1)
+      .margin({ right: 9 })
 
       Column() {
         Text(root.name)
@@ -262,7 +272,7 @@ export struct Sidebar {
           .fontColor(C_AMBER)
           .backgroundColor(C_AMBER_BG)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(5)
+          .borderRadius(6)
           .margin({ left: 4 })
       } else if (root.status === RootStatus.UNAVAILABLE) {
         Text('不可用')
@@ -271,21 +281,25 @@ export struct Sidebar {
           .fontColor(C_RED)
           .backgroundColor(C_RED_BG)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(5)
+          .borderRadius(6)
           .margin({ left: 4 })
       } else {
         Text(formatNumber(this.rootCount(root)))
           .fontSize(11.5)
+          .fontWeight(this.activeRootId === root.id ? FontWeight.Medium : FontWeight.Regular)
           .fontColor(this.activeRootId === root.id ? C_ACCENT : C_TEXT_3)
           .margin({ left: 4 })
       }
     }
     .width('100%')
-    .height(52)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(11)
-    .backgroundColor(this.activeRootId === root.id ? C_ACCENT_SOFT :
+    .height(54)
+    .padding({ left: 8, right: 10 })
+    .borderRadius(14)
+    .backgroundColor(this.activeRootId === root.id ? C_SURFACE :
       (this.hoverKey === root.id ? C_HOVER_SOFT : Color.Transparent))
+    .border({ width: 1, color: this.activeRootId === root.id ? C_ACCENT_BORDER : Color.Transparent })
+    .shadow(this.activeRootId === root.id ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: '#00000000' })
+    .margin({ top: 4 })
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = root.id;
@@ -301,23 +315,36 @@ export struct Sidebar {
   @Builder
   AddRootButton() {
     Row() {
-      Image($r('app.media.ic_plus'))
-        .width(15)
-        .height(15)
-        .fillColor(C_ACCENT)
+      Stack() {
+        Image($r('app.media.ic_plus'))
+          .width(12)
+          .height(12)
+          .fillColor(C_ACCENT)
+      }
+      .width(20)
+      .height(20)
+      .borderRadius(6)
+      .backgroundColor(C_ACCENT_SOFT)
+      .margin({ right: 7 })
       Text('添加文件夹')
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(C_ACCENT)
-        .margin({ left: 6 })
     }
     .width('100%')
-    .height(38)
+    .height(40)
     .justifyContent(FlexAlign.Center)
-    .borderRadius(10)
-    .backgroundColor(C_SURFACE)
+    .borderRadius(12)
+    .backgroundColor(this.hoverKey === '__add__' ? C_ACCENT_SOFT : C_SURFACE)
     .border({ width: 1, color: C_ACCENT_DASHED_BORDER, style: BorderStyle.Dashed })
-    .margin({ top: 8 })
+    .margin({ top: 10 })
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.hoverKey = '__add__';
+      } else if (this.hoverKey === '__add__') {
+        this.hoverKey = '';
+      }
+    })
     .onClick(() => {
       this.onAddRoot();
     })
@@ -346,9 +373,9 @@ export struct Sidebar {
       }
     }
     .width('100%')
-    .height(36)
+    .height(38)
     .padding({ left: 10, right: 10 })
-    .borderRadius(9)
+    .borderRadius(10)
     .backgroundColor(this.hoverKey === '__settings__' ? C_HOVER_SOFT : Color.Transparent)
     .onHover((isHover: boolean) => {
       if (isHover) {
@@ -376,15 +403,16 @@ export struct Sidebar {
         .layoutWeight(1)
       Text('F5')
         .fontSize(10)
+        .fontWeight(FontWeight.Medium)
         .fontColor(C_TEXT_4)
         .backgroundColor(C_FILL_2)
-        .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-        .borderRadius(4)
+        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+        .borderRadius(5)
     }
     .width('100%')
-    .height(36)
+    .height(38)
     .padding({ left: 10, right: 10 })
-    .borderRadius(9)
+    .borderRadius(10)
     .backgroundColor(this.hoverKey === '__refresh__' && !this.scanning ? C_HOVER_SOFT : Color.Transparent)
     .onHover((isHover: boolean) => {
       if (isHover) {
@@ -403,45 +431,39 @@ export struct Sidebar {
   @Builder
   HealthCard() {
     Row() {
+      if (this.scanning) {
+        LoadingProgress()
+          .width(12)
+          .height(12)
+          .color(C_ACCENT)
+          .margin({ right: 6 })
+      } else {
+        Circle()
+          .width(8)
+          .height(8)
+          .fill(this.healthColor())
+          .margin({ right: 7 })
+      }
       Column() {
-        Row() {
-          if (this.scanning) {
-            LoadingProgress()
-              .width(12)
-              .height(12)
-              .color(C_ACCENT)
-              .margin({ right: 5 })
-          } else {
-            Circle()
-              .width(7)
-              .height(7)
-              .fill(this.healthColor())
-              .margin({ right: 6 })
-          }
-          Text(this.healthTitle())
-            .fontSize(12.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(C_TEXT)
-            .maxLines(1)
-        }
-        .alignItems(VerticalAlign.Center)
-
+        Text(this.healthTitle())
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(C_TEXT)
+          .maxLines(1)
         Text(this.healthSub())
           .fontSize(11)
           .fontColor(C_TEXT_3)
-          .margin({ top: 5 })
+          .margin({ top: 3 })
           .maxLines(2)
-          .lineHeight(16)
+          .lineHeight(15)
           .width('100%')
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-    .backgroundColor(C_SURFACE)
-    .borderRadius(12)
-    .border({ width: 1, color: C_BORDER_SOFT })
+    .padding({ left: 10, right: 8, top: 8, bottom: 6 })
+    .alignItems(VerticalAlign.Top)
   }
 
   build() {
@@ -467,24 +489,32 @@ export struct Sidebar {
           }
         }
         .width('100%')
-        .padding({ left: 10, right: 10 })
+        .padding({ left: 12, right: 12 })
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.None)
 
       Column() {
-        Divider().color(C_BORDER_SOFT).strokeWidth(1).margin({ left: 8, right: 8, bottom: 6 })
         this.SettingsItem()
         this.RefreshItem()
+        Divider().color(C_BORDER_SOFT).strokeWidth(1).margin({ left: 8, right: 8, top: 4, bottom: 4 })
         this.HealthCard()
       }
       .width('100%')
-      .padding({ left: 12, right: 12, bottom: 12 })
+      .padding({ left: 8, right: 8, top: 6, bottom: 8 })
+      .backgroundColor(C_SURFACE)
+      .borderRadius(16)
+      .border({ width: 1, color: C_BORDER_SOFT })
+      .shadow({ radius: 14, color: C_SHADOW_CARD, offsetY: 4 })
+      .margin({ left: 12, right: 12, bottom: 14 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(C_SIDEBAR)
+    .linearGradient({
+      angle: 180,
+      colors: [[C_SIDEBAR_GRAD_START, 0.0], [C_SIDEBAR_GRAD_END, 1.0]]
+    })
     .border({ width: { right: 1 }, color: C_BORDER_SOFT })
   }
 }

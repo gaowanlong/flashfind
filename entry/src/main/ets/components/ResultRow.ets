@@ -9,9 +9,9 @@ import {
 import {
   C_ACCENT,
   C_ACCENT_DARK,
-  C_ACCENT_SOFT,
-  C_ACCENT_SUB,
   C_HOVER,
+  C_SELECTED_GRAD_END,
+  C_SELECTED_GRAD_START,
   C_SURFACE,
   C_TEXT,
   C_TEXT_2,
@@ -26,7 +26,7 @@ const DOUBLE_CLICK_MS: number = 400;
 
 /**
  * 结果行：类型徽标 + 高亮文件名 + 所在目录 + 修改时间 + 大小。
- * 单击选中，双击打开，右键自定义菜单；方向键移动选中由页面统一处理，
+ * 单击选中，双击打开，右键自定义菜单（含重命名）；方向键移动选中由页面统一处理，
  * 列表通过 selectedPath 变化自动滚动到可见区域。
  *
  * 双击实现说明：不叠加 TapGesture({ count: 2 })，因为行上的 onClick 会与
@@ -49,6 +49,8 @@ export struct ResultRow {
   onCopyName: (rec: FileRecord) => void = () => {
   };
   onCopyFile: (rec: FileRecord) => void = () => {
+  };
+  onRename: (rec: FileRecord) => void = () => {
   };
   @State private hovered: boolean = false;
   private lastClickAt: number = 0;
@@ -96,6 +98,11 @@ export struct ResultRow {
           this.closeMenu();
           this.onReveal(this.hit.record);
         })
+      MenuItem({ content: '重命名…', labelInfo: 'F2' })
+        .onClick(() => {
+          this.closeMenu();
+          this.onRename(this.hit.record);
+        })
       MenuItem({ content: this.hit.record.isDir ? '复制文件夹' : '复制文件', labelInfo: 'Ctrl+C' })
         .onClick(() => {
           this.closeMenu();
@@ -112,7 +119,7 @@ export struct ResultRow {
           this.onCopyName(this.hit.record);
         })
     }
-    .width(236)
+    .width(240)
   }
 
   @Builder
@@ -120,8 +127,8 @@ export struct ResultRow {
     Stack() {
       if (this.hit.record.isDir) {
         Image($r('app.media.ic_folder'))
-          .width(17)
-          .height(17)
+          .width(18)
+          .height(18)
           .fillColor(kindBadgeFg(this.hit.record.kind))
       } else {
         Text(badgeText(this.hit.record))
@@ -132,67 +139,92 @@ export struct ResultRow {
           .maxLines(1)
       }
     }
-    .width(32)
-    .height(32)
-    .borderRadius(9)
+    .width(34)
+    .height(34)
+    .borderRadius(10)
     .backgroundColor(kindBadgeBg(this.hit.record.kind))
-    .margin({ right: 11 })
+    .margin({ right: 12 })
   }
 
   build() {
-    Row() {
+    Stack({ alignContent: Alignment.Start }) {
+      // 选中：柔和蓝紫渐变底
       Row()
-        .width(3)
-        .height(26)
-        .borderRadius(2)
-        .backgroundColor(this.selected ? C_ACCENT : Color.Transparent)
-        .margin({ right: 9 })
-
-      this.Badge()
-
-      Column() {
-        Text() {
-          ForEach(this.segments(), (seg: TextSegment, index: number) => {
-            Span(seg.text)
-              .fontColor(seg.match ? C_ACCENT_DARK : C_TEXT)
-              .fontWeight(seg.match ? FontWeight.Bold : FontWeight.Medium)
-          }, (seg: TextSegment, index: number) => index.toString() + (seg.match ? 'm' : 'n') + seg.text.substring(0, 1))
-        }
-        .fontSize(14)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 90,
+          colors: [[C_SELECTED_GRAD_START, 0.0], [C_SELECTED_GRAD_END, 1.0]]
+        })
+        .opacity(this.selected ? 1 : 0)
 
-        Text(friendlyPath(this.hit.record.dir))
-          .fontSize(11.5)
-          .fontColor(this.selected ? C_ACCENT_SUB : C_TEXT_3)
+      // 悬停：浅色底（选中时让位于选中渐变）
+      Row()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.hovered ? C_HOVER : C_SURFACE)
+        .opacity(this.selected ? 0 : 1)
+
+      Row() {
+        Row()
+          .width(3)
+          .height(30)
+          .borderRadius(2)
+          .linearGradient({
+            angle: 180,
+            colors: [[C_SELECTED_GRAD_START, 0.0], [C_ACCENT, 1.0]]
+          })
+          .opacity(this.selected ? 1 : 0)
+          .margin({ right: 10 })
+
+        this.Badge()
+
+        Column() {
+          Text() {
+            ForEach(this.segments(), (seg: TextSegment, index: number) => {
+              Span(seg.text)
+                .fontColor(seg.match ? C_ACCENT_DARK : C_TEXT)
+                .fontWeight(seg.match ? FontWeight.Bold : FontWeight.Medium)
+            }, (seg: TextSegment, index: number) => index.toString() + (seg.match ? 'm' : 'n') + seg.text.substring(0, 1))
+          }
+          .fontSize(14)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-          .margin({ top: 3 })
+
+          Text(friendlyPath(this.hit.record.dir))
+            .fontSize(11.5)
+            .fontColor(this.selected ? C_ACCENT_DARK : C_TEXT_3)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 3 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        .margin({ right: 8 })
+
+        Text(formatListTime(this.hit.record.mtime, this.nowMs))
+          .fontSize(12.5)
+          .fontColor(this.selected ? C_TEXT_2 : C_TEXT_META)
+          .width(96)
+          .maxLines(1)
+
+        Text(formatSize(this.hit.record.size, this.hit.record.isDir))
+          .fontSize(12.5)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.selected ? C_TEXT_2 : C_TEXT_META)
+          .width(60)
+          .textAlign(TextAlign.End)
+          .maxLines(1)
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      .margin({ right: 12 })
-
-      Text(formatListTime(this.hit.record.mtime, this.nowMs))
-        .fontSize(12.5)
-        .fontColor(this.selected ? C_TEXT_2 : C_TEXT_META)
-        .width(122)
-        .maxLines(1)
-
-      Text(formatSize(this.hit.record.size, this.hit.record.isDir))
-        .fontSize(12.5)
-        .fontColor(this.selected ? C_TEXT_2 : C_TEXT_META)
-        .width(76)
-        .textAlign(TextAlign.End)
-        .maxLines(1)
+      .width('100%')
+      .height(60)
+      .padding({ left: 10, right: 16 })
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .height(56)
-    .padding({ left: 9, right: 14 })
-    .alignItems(VerticalAlign.Center)
-    .backgroundColor(this.selected ? C_ACCENT_SOFT : (this.hovered ? C_HOVER : C_SURFACE))
+    .height(60)
     .onHover((isHover: boolean) => {
       this.hovered = isHover;
     })

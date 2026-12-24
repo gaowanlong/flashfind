@@ -105,6 +105,15 @@ export class SearchIndex {
     return out;
   }
 
+  /** 按完整路径取当前存活记录（重命名 / 冲突判断用） */
+  getRecord(path: string): FileRecord | null {
+    const id: number | undefined = this.pathToId.get(path);
+    if (id === undefined) {
+      return null;
+    }
+    return this.records[id];
+  }
+
   /** 增量添加或更新单条记录（同路径覆盖旧版本） */
   addRecord(rec: FileRecord): void {
     const existing: number | undefined = this.pathToId.get(rec.path);

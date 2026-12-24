@@ -2,11 +2,31 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#F6F7F9"
+      "value": "#F4F7FD"
     },
     {
       "name": "bg",
-      "value": "#F6F7F9"
+      "value": "#F2F5FB"
+    },
+    {
+      "name": "bg_grad_start",
+      "value": "#F7F9FE"
+    },
+    {
+      "name": "bg_grad_end",
+      "value": "#EAF0FA"
+    },
+    {
+      "name": "sidebar",
+      "value": "#F7F9FE"
+    },
+    {
+      "name": "sidebar_grad_start",
+      "value": "#F9FAFF"
+    },
+    {
+      "name": "sidebar_grad_end",
+      "value": "#F1F5FC"
     },
     {
       "name": "surface",
@@ -14,15 +34,11 @@
     },
     {
       "name": "surface_2",
-      "value": "#FAFBFD"
+      "value": "#F8FAFE"
     },
     {
       "name": "surface_3",
-      "value": "#F7F9FB"
-    },
-    {
-      "name": "sidebar",
-      "value": "#F9FAFC"
+      "value": "#F2F5FB"
     },
     {
       "name": "detail",
@@ -30,71 +46,83 @@
     },
     {
       "name": "border",
-      "value": "#E5E9F0"
+      "value": "#E2E8F3"
     },
     {
       "name": "border_soft",
-      "value": "#EDF0F4"
+      "value": "#EDF1F8"
     },
     {
       "name": "border_input",
-      "value": "#DCE3EC"
+      "value": "#D7E0EF"
     },
     {
       "name": "text_1",
-      "value": "#17202E"
+      "value": "#111A2C"
     },
     {
       "name": "text_2",
-      "value": "#475467"
+      "value": "#43506A"
     },
     {
       "name": "text_3",
-      "value": "#7A8699"
+      "value": "#73809A"
     },
     {
       "name": "text_4",
-      "value": "#98A2B3"
+      "value": "#98A4B8"
     },
     {
       "name": "text_meta",
-      "value": "#5D6B80"
+      "value": "#58657D"
     },
     {
       "name": "text_kbd",
-      "value": "#5B6676"
+      "value": "#566178"
     },
     {
       "name": "accent",
-      "value": "#2563EB"
+      "value": "#3E63F4"
     },
     {
       "name": "accent_dark",
-      "value": "#1D4FD7"
+      "value": "#2B49D8"
+    },
+    {
+      "name": "accent_2",
+      "value": "#7B5CF5"
+    },
+    {
+      "name": "accent_grad_start",
+      "value": "#4A6CFA"
+    },
+    {
+      "name": "accent_grad_end",
+      "value": "#7C5CF6"
     },
     {
       "name": "accent_soft",
-      "value": "#EAF2FF"
+      "value": "#ECF1FF"
     },
     {
       "name": "accent_border",
-      "value": "#BED4FF"
+      "value": "#C4D2FF"
     },
     {
       "name": "accent_sub",
-      "value": "#5B7FC7"
+      "value": "#6B82D8"
     },
     {
       "name": "accent_focus_border",
-      "value": "#9FBCF8"
+      "value": "#9FB4FF"
     },
     {
       "name": "accent_disabled",
-      "value": "#C6D4EE"
+      "value": "#C5D0F4"
     },
     {
       "name": "accent_dashed_border",
-      "value": "#C9D8F5"
+      "value": "#C3D1FA"
     },
     {
       "name": "on_accent",
@@ -146,27 +174,27 @@
     },
     {
       "name": "hover",
-      "value": "#F5F7FA"
+      "value": "#F4F7FC"
     },
     {
       "name": "hover_soft",
-      "value": "#F1F5FA"
+      "value": "#EFF3FB"
     },
     {
       "name": "fill_1",
-      "value": "#F4F6F9"
+      "value": "#F2F5FA"
     },
     {
       "name": "fill_2",
-      "value": "#F2F4F7"
+      "value": "#EDF1F8"
     },
     {
       "name": "fill_3",
-      "value": "#EEF2F7"
+      "value": "#E9EEF7"
     },
     {
       "name": "track",
-      "value": "#EEF1F5"
+      "value": "#EDF1F8"
     },
     {
       "name": "elevated",
@@ -174,55 +202,71 @@
     },
     {
       "name": "icon_muted",
-      "value": "#64748B"
+      "value": "#5B6B84"
     },
     {
       "name": "arrow_muted",
-      "value": "#C5CCD6"
+      "value": "#C2CDDD"
+    },
+    {
+      "name": "selected_grad_start",
+      "value": "#EAF0FF"
+    },
+    {
+      "name": "selected_grad_end",
+      "value": "#F4F0FF"
     },
     {
       "name": "overlay",
-      "value": "#59000000"
+      "value": "#6610182B"
     },
     {
       "name": "shadow_drawer",
-      "value": "#33000000"
+      "value": "#330B1220"
     },
     {
       "name": "shadow_accent",
-      "value": "#332563EB"
+      "value": "#383E63F4"
     },
     {
       "name": "shadow_knob",
-      "value": "#140F172A"
+      "value": "#1A0F172A"
     },
     {
       "name": "shadow_focus",
-      "value": "#1F2563EB"
+      "value": "#293E63F4"
     },
     {
       "name": "shadow_box",
-      "value": "#0A0F172A"
+      "value": "#0D16243F"
+    },
+    {
+      "name": "shadow_card",
+      "value": "#141D2E52"
+    },
+    {
+      "name": "shadow_float",
+      "value": "#1F1D2E52"
     },
     {
       "name": "kind_folder_bg",
-      "value": "#EAF2FF"
+      "value": "#E8F0FF"
     },
     {
       "name": "kind_folder_fg",
-      "value": "#2563EB"
+      "value": "#3E63F4"
     },
     {
       "name": "kind_document_bg",
-      "value": "#EEF4FF"
+      "value": "#EDF4FF"
     },
     {
       "name": "kind_document_fg",
-      "value": "#2F6FEB"
+      "value": "#2F6BE8"
     },
     {
       "name": "kind_image_bg",
-      "value": "#FFF3E8"
+      "value": "#FFF1E6"
     },
     {
       "name": "kind_image_fg",
@@ -230,7 +274,7 @@
     },
     {
       "name": "kind_video_bg",
-      "value": "#F2EDFF"
+      "value": "#F1EDFF"
     },
     {
       "name": "kind_video_fg",
@@ -238,7 +282,7 @@
     },
     {
       "name": "kind_audio_bg",
-      "value": "#E9F8F2"
+      "value": "#E7F8F1"
     },
     {
       "name": "kind_audio_fg",
@@ -246,7 +290,7 @@
     },
     {
       "name": "kind_archive_bg",
-      "value": "#FFF6E2"
+      "value": "#FFF5DF"
     },
     {
       "name": "kind_archive_fg",
@@ -254,7 +298,7 @@
     },
     {
       "name": "kind_code_bg",
-      "value": "#E9F6F8"
+      "value": "#E7F5F8"
     },
     {
       "name": "kind_code_fg",
@@ -262,7 +306,7 @@
     },
     {
       "name": "kind_app_bg",
-      "value": "#FDEEF3"
+      "value": "#FDEDF3"
     },
     {
       "name": "kind_app_fg",
@@ -270,7 +314,7 @@
     },
     {
       "name": "kind_other_bg",
-      "value": "#F0F3F7"
+      "value": "#EFF2F8"
     },
     {
       "name": "kind_other_fg",
