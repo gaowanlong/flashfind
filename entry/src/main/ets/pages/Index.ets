@@ -27,6 +27,7 @@ import { formatNumber } from '../core/Formatters';
 import { Notice, NoticeAction, NoticeTone } from '../common/Notice';
 import {
   C_ACCENT,
+  C_ACCENT_SOFT,
   C_AMBER,
   C_BG,
   C_TEXT,
@@ -38,6 +39,10 @@ import { AddRootResult, IndexService, InitResult } from '../services/IndexServic
 import { ScanHooks } from '../services/FileSystemScanner';
 import { PermissionService } from '../services/PermissionService';
 import { ActionResult, FileActions } from '../services/FileActions';
+import {
+  APPEARANCE_SYSTEM,
+  AppearanceService
+} from '../services/AppearanceService';
 import { Sidebar } from '../components/Sidebar';
 import { SearchHeader } from '../components/SearchHeader';
 import { ResultList } from '../components/ResultList';
@@ -99,6 +104,7 @@ struct Index {
 
   // 界面状态
   @State settingsOpen: boolean = false;
+  @State appearance: number = APPEARANCE_SYSTEM;
   @State dismissedIds: string[] = [];
   @State extraNotices: Notice[] = [];
 
@@ -119,6 +125,7 @@ struct Index {
       }
       this.abilityContext = host as common.UIAbilityContext;
       this.service = new IndexService(this.abilityContext);
+      this.appearance = AppearanceService.load(this.abilityContext);
     } catch (error) {
       this.extraNotices = [new Notice('env_fail', NoticeTone.ERROR, '无法获取应用上下文',
         '索引服务未能启动，请重启应用后重试。', NoticeAction.NONE, '')];
@@ -859,6 +866,17 @@ struct Index {
     this.settingsOpen = true;
   }
 
+  private changeAppearance(mode: number): void {
+    const ctx: common.UIAbilityContext | null = this.abilityContext;
+    if (ctx === null || mode === this.appearance) {
+      return;
+    }
+    this.appearance = mode;
+    AppearanceService.save(ctx, mode);
+    AppearanceService.apply(ctx, mode);
+    this.toast('外观已切换为「' + AppearanceService.label(mode) + '」');
+  }
+
   // ------------------------------------------------------------------
   // 顶部横幅
   // ------------------------------------------------------------------
@@ -1065,7 +1083,7 @@ struct Index {
         }
         .height(24)
         .padding({ left: 9, right: 8 })
-        .backgroundColor('#EAF2FF')
+        .backgroundColor(C_ACCENT_SOFT)
         .borderRadius(7)
         .alignItems(VerticalAlign.Center)
         .onClick(() => {
@@ -1255,6 +1273,10 @@ struct Index {
           nowMs: this.nowMs,
           saveOk: this.saveOk,
           saveMessage: this.saveMessage,
+          appearance: this.appearance,
+          onAppearanceChange: (mode: number) => {
+            this.changeAppearance(mode);
+          },
           onClose: () => {
             this.settingsOpen = false;
             this.focusSearch();

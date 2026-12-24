@@ -13,59 +13,101 @@ export class ActionResult {
   }
 }
 
-/** 常见扩展名到 MIME 的映射；未覆盖的类型退回 application/octet-stream 交给系统选择器 */
+const MIME_BY_EXT: Record<string, string> = {
+  // 文档
+  'pdf': 'application/pdf',
+  'txt': 'text/plain',
+  'md': 'text/markdown',
+  'markdown': 'text/markdown',
+  'log': 'text/plain',
+  'rtf': 'application/rtf',
+  'csv': 'text/csv',
+  'tsv': 'text/tab-separated-values',
+  'html': 'text/html',
+  'htm': 'text/html',
+  'xml': 'application/xml',
+  'json': 'application/json',
+  'yaml': 'application/yaml',
+  'yml': 'application/yaml',
+  'epub': 'application/epub+zip',
+  'doc': 'application/msword',
+  'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'xls': 'application/vnd.ms-excel',
+  'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'ppt': 'application/vnd.ms-powerpoint',
+  'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  // 图片
+  'jpg': 'image/jpeg',
+  'jpeg': 'image/jpeg',
+  'png': 'image/png',
+  'gif': 'image/gif',
+  'webp': 'image/webp',
+  'bmp': 'image/bmp',
+  'ico': 'image/x-icon',
+  'svg': 'image/svg+xml',
+  'heic': 'image/heic',
+  'heif': 'image/heif',
+  'tif': 'image/tiff',
+  'tiff': 'image/tiff',
+  // 视频
+  'mp4': 'video/mp4',
+  'm4v': 'video/mp4',
+  'mov': 'video/quicktime',
+  'mkv': 'video/x-matroska',
+  'avi': 'video/x-msvideo',
+  'webm': 'video/webm',
+  'flv': 'video/x-flv',
+  'wmv': 'video/x-ms-wmv',
+  // 音频
+  'mp3': 'audio/mpeg',
+  'wav': 'audio/wav',
+  'flac': 'audio/flac',
+  'aac': 'audio/aac',
+  'm4a': 'audio/mp4',
+  'ogg': 'audio/ogg',
+  'amr': 'audio/amr',
+  // 压缩包
+  'zip': 'application/zip',
+  'rar': 'application/vnd.rar',
+  '7z': 'application/x-7z-compressed',
+  'tar': 'application/x-tar',
+  'gz': 'application/gzip',
+  'bz2': 'application/x-bzip2',
+  'xz': 'application/x-xz',
+  // 源码 / 文本
+  'js': 'text/javascript',
+  'mjs': 'text/javascript',
+  'ts': 'text/plain',
+  'ets': 'text/plain',
+  'jsx': 'text/plain',
+  'tsx': 'text/plain',
+  'java': 'text/plain',
+  'kt': 'text/plain',
+  'py': 'text/x-python',
+  'c': 'text/x-c',
+  'h': 'text/x-c',
+  'cpp': 'text/x-c++',
+  'cs': 'text/plain',
+  'go': 'text/plain',
+  'rs': 'text/plain',
+  'rb': 'text/plain',
+  'php': 'text/plain',
+  'sh': 'application/x-sh',
+  'bat': 'text/plain',
+  'css': 'text/css',
+  'scss': 'text/plain',
+  'sql': 'text/plain',
+  'ini': 'text/plain',
+  'conf': 'text/plain',
+  'toml': 'text/plain',
+  'properties': 'text/plain'
+};
+
+/** 常见扩展名到 MIME 的映射；未覆盖的类型按文件分类兜底，最后退回 application/octet-stream */
 function mimeForRecord(rec: FileRecord): string {
-  switch (rec.ext) {
-    case 'pdf':
-      return 'application/pdf';
-    case 'txt':
-    case 'md':
-    case 'markdown':
-    case 'log':
-      return 'text/plain';
-    case 'csv':
-      return 'text/csv';
-    case 'html':
-    case 'htm':
-      return 'text/html';
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg';
-    case 'png':
-      return 'image/png';
-    case 'gif':
-      return 'image/gif';
-    case 'webp':
-      return 'image/webp';
-    case 'svg':
-      return 'image/svg+xml';
-    case 'mp4':
-    case 'm4v':
-      return 'video/mp4';
-    case 'mov':
-      return 'video/quicktime';
-    case 'mp3':
-      return 'audio/mpeg';
-    case 'wav':
-      return 'audio/wav';
-    case 'flac':
-      return 'audio/flac';
-    case 'zip':
-      return 'application/zip';
-    case 'doc':
-      return 'application/msword';
-    case 'docx':
-      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    case 'xls':
-      return 'application/vnd.ms-excel';
-    case 'xlsx':
-      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    case 'ppt':
-      return 'application/vnd.ms-powerpoint';
-    case 'pptx':
-      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-    default:
-      break;
+  const mapped: string | undefined = MIME_BY_EXT[rec.ext];
+  if (mapped !== undefined) {
+    return mapped;
   }
   switch (rec.kind) {
     case FileKind.IMAGE:
@@ -74,8 +116,6 @@ function mimeForRecord(rec: FileRecord): string {
       return 'video/*';
     case FileKind.AUDIO:
       return 'audio/*';
-    case FileKind.DOCUMENT:
-      return 'application/octet-stream';
     case FileKind.CODE:
       return 'text/plain';
     default:
@@ -86,7 +126,9 @@ function mimeForRecord(rec: FileRecord): string {
 /**
  * 桌面文件动作
  * ------------------------------------------------------------------
- * 打开：通过 viewData Want 拉起系统默认应用；文件夹则交给文件管理器打开。
+ * 打开：通过 viewData Want 拉起系统默认应用；先带 MIME 尝试，失败后再不带 type 重试
+ *      （部分文件只有后缀能匹配到应用）；仍失败则回退为在文件管理器中显示并给出说明。
+ *      文件夹则直接交给文件管理器打开。
  * 定位：通过 filemanager://openDirectory（官方 FAQ 方案）打开所在目录；
  *      失败时回退为显式拉起文件管理器并携带 fileUri 参数（不同版本可能不同，需真机验证）。
  * 复制：写入系统剪贴板。
@@ -97,19 +139,37 @@ export class FileActions {
       return FileActions.reveal(context, rec);
     }
     const uri: string = PermissionService.toOpenableUri(rec.path);
-    const want: Want = {
+    const type: string = mimeForRecord(rec);
+    const wants: Want[] = [];
+    wants.push({
       action: 'ohos.want.action.viewData',
       uri: uri,
-      type: mimeForRecord(rec),
+      type: type,
       flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION
-    };
-    try {
-      await context.startAbility(want);
-      return new ActionResult(true);
-    } catch (error) {
-      const err: BusinessError = error as BusinessError;
-      return new ActionResult(false, '无法打开「' + rec.name + '」' + (err.message ? '：' + err.message : ''));
+    });
+    if (type !== 'application/octet-stream') {
+      wants.push({
+        action: 'ohos.want.action.viewData',
+        uri: uri,
+        flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION
+      });
     }
+    let lastError: string = '';
+    for (let i = 0; i < wants.length; i++) {
+      try {
+        await context.startAbility(wants[i]);
+        return new ActionResult(true);
+      } catch (error) {
+        const err: BusinessError = error as BusinessError;
+        lastError = err.message ? err.message : '';
+      }
+    }
+    // 没有可直接打开的应用：退回文件管理器并说明原因，避免「双击无反应」
+    const revealed: ActionResult = await FileActions.reveal(context, rec);
+    if (revealed.ok) {
+      return new ActionResult(false, '没有可直接打开「' + rec.name + '」的应用，已在文件管理器中显示');
+    }
+    return new ActionResult(false, '无法打开「' + rec.name + '」' + (lastError.length > 0 ? '：' + lastError : ''));
   }
 
   static async reveal(context: common.UIAbilityContext, rec: FileRecord): Promise<ActionResult> {

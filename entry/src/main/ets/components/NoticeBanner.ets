@@ -6,7 +6,10 @@ import {
   C_AMBER_BORDER,
   C_RED,
   C_RED_BG,
+  C_INFO_BG,
+  C_INFO_BORDER,
   C_RED_BORDER,
+  C_SURFACE,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3
@@ -26,27 +29,27 @@ export struct NoticeBanner {
   onOpenAll: () => void = () => {
   };
 
-  private bgOf(tone: NoticeTone): string {
+  private bgOf(tone: NoticeTone): Resource {
     if (tone === NoticeTone.ERROR) {
       return C_RED_BG;
     }
     if (tone === NoticeTone.WARN) {
       return C_AMBER_BG;
     }
-    return '#EFF6FF';
+    return C_INFO_BG;
   }
 
-  private borderOf(tone: NoticeTone): string {
+  private borderOf(tone: NoticeTone): Resource {
     if (tone === NoticeTone.ERROR) {
       return C_RED_BORDER;
     }
     if (tone === NoticeTone.WARN) {
       return C_AMBER_BORDER;
     }
-    return '#C7DBFF';
+    return C_INFO_BORDER;
   }
 
-  private fgOf(tone: NoticeTone): string {
+  private fgOf(tone: NoticeTone): Resource {
     if (tone === NoticeTone.ERROR) {
       return C_RED;
     }
@@ -111,7 +114,7 @@ export struct NoticeBanner {
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.fgOf(n.tone))
-          .backgroundColor('#FFFFFF')
+          .backgroundColor(C_SURFACE)
           .border({ width: 1, color: this.borderOf(n.tone) })
           .borderRadius(7)
           .padding({ left: 10, right: 10, top: 5, bottom: 5 })

@@ -1,5 +1,13 @@
 import { FileRecord, SearchHit, SortBy } from '../core/Models';
-import { C_ACCENT, C_TEXT_3 } from '../common/Theme';
+import {
+  C_ACCENT,
+  C_ARROW_MUTED,
+  C_BORDER,
+  C_BORDER_SOFT,
+  C_SURFACE,
+  C_SURFACE_2,
+  C_TEXT_3
+} from '../common/Theme';
 import { FileDataSource } from './FileDataSource';
 import { ResultRow } from './ResultRow';
 
@@ -47,8 +55,8 @@ export struct ResultList {
     }
   }
 
-  private arrowColor(column: SortBy): string {
-    return this.sortBy === column ? C_ACCENT : '#C5CCD6';
+  private arrowColor(column: SortBy): Resource {
+    return this.sortBy === column ? C_ACCENT : C_ARROW_MUTED;
   }
 
   build() {
@@ -116,8 +124,8 @@ export struct ResultList {
       .height(38)
       .padding({ left: 9, right: 14 })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor('#FAFBFD')
-      .border({ width: { bottom: 1 }, color: '#EDF0F4' })
+      .backgroundColor(C_SURFACE_2)
+      .border({ width: { bottom: 1 }, color: C_BORDER_SOFT })
 
       List({ scroller: this.scroller }) {
         LazyForEach(this.dataSource, (hit: SearchHit) => {
@@ -138,14 +146,14 @@ export struct ResultList {
       .layoutWeight(1)
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.None)
-      .divider({ strokeWidth: 0.5, color: '#F1F3F6', startMargin: 52, endMargin: 14 })
+      .divider({ strokeWidth: 0.5, color: C_BORDER_SOFT, startMargin: 52, endMargin: 14 })
       .cachedCount(8)
     }
     .width('100%')
     .layoutWeight(1)
-    .backgroundColor('#FFFFFF')
+    .backgroundColor(C_SURFACE)
     .borderRadius(14)
-    .border({ width: 1, color: '#E5E9F0' })
+    .border({ width: 1, color: C_BORDER })
     .clip(true)
   }
 }

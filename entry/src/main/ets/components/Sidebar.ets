@@ -2,12 +2,25 @@ import { IndexRoot, RootStatus, ScanProgress } from '../core/Models';
 import { formatNumber, formatRelativeTime, friendlyPath } from '../core/Formatters';
 import {
   C_ACCENT,
+  C_ACCENT_DASHED_BORDER,
   C_ACCENT_SOFT,
+  C_ACCENT_SUB,
   C_AMBER,
   C_AMBER_BG,
+  C_AMBER_STRONG,
   C_BORDER_SOFT,
+  C_ELEVATED,
+  C_FILL_2,
+  C_FILL_3,
   C_GREEN,
+  C_HOVER_SOFT,
+  C_ICON_MUTED,
+  C_ON_ACCENT,
+  C_RED,
+  C_RED_BG,
+  C_SHADOW_ACCENT,
   C_SIDEBAR,
+  C_SURFACE,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
@@ -90,12 +103,12 @@ export struct Sidebar {
     return '共 ' + formatNumber(this.totalCount) + ' 项 · ' + formatRelativeTime(this.latestScanAt(), this.nowMs) + '更新';
   }
 
-  private healthColor(): string {
+  private healthColor(): Resource {
     if (this.scanning) {
       return C_ACCENT;
     }
     if (this.issueCount > 0) {
-      return '#D97706';
+      return C_AMBER_STRONG;
     }
     if (this.roots.length === 0) {
       return C_TEXT_4;
@@ -110,13 +123,13 @@ export struct Sidebar {
         Image($r('app.media.ic_bolt'))
           .width(19)
           .height(19)
-          .fillColor('#FFFFFF')
+          .fillColor(C_ON_ACCENT)
       }
       .width(34)
       .height(34)
       .borderRadius(10)
       .backgroundColor(C_ACCENT)
-      .shadow({ radius: 8, color: '#332563EB', offsetY: 3 })
+      .shadow({ radius: 8, color: C_SHADOW_ACCENT, offsetY: 3 })
 
       Column() {
         Text('闪搜')
@@ -157,12 +170,12 @@ export struct Sidebar {
         Image($r('app.media.ic_grid'))
           .width(15)
           .height(15)
-          .fillColor(this.activeRootId === '' ? C_ACCENT : '#64748B')
+          .fillColor(this.activeRootId === '' ? C_ACCENT : C_ICON_MUTED)
       }
       .width(28)
       .height(28)
       .borderRadius(8)
-      .backgroundColor(this.activeRootId === '' ? '#FFFFFF' : '#EEF2F7')
+      .backgroundColor(this.activeRootId === '' ? C_ELEVATED : C_FILL_3)
       .margin({ right: 8 })
 
       Column() {
@@ -173,7 +186,7 @@ export struct Sidebar {
           .maxLines(1)
         Text(this.roots.length.toString() + ' 个索引位置')
           .fontSize(11)
-          .fontColor(this.activeRootId === '' ? '#5B7FC7' : C_TEXT_3)
+          .fontColor(this.activeRootId === '' ? C_ACCENT_SUB : C_TEXT_3)
           .margin({ top: 2 })
           .maxLines(1)
       }
@@ -189,7 +202,7 @@ export struct Sidebar {
     .height(52)
     .padding({ left: 10, right: 10 })
     .borderRadius(11)
-    .backgroundColor(this.activeRootId === '' ? C_ACCENT_SOFT : (this.hoverKey === '__all__' ? '#F1F5FA' : Color.Transparent))
+    .backgroundColor(this.activeRootId === '' ? C_ACCENT_SOFT : (this.hoverKey === '__all__' ? C_HOVER_SOFT : Color.Transparent))
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = '__all__';
@@ -209,12 +222,12 @@ export struct Sidebar {
         Image($r('app.media.ic_folder'))
           .width(16)
           .height(16)
-          .fillColor(this.activeRootId === root.id ? C_ACCENT : '#64748B')
+          .fillColor(this.activeRootId === root.id ? C_ACCENT : C_ICON_MUTED)
       }
       .width(28)
       .height(28)
       .borderRadius(8)
-      .backgroundColor(this.activeRootId === root.id ? '#FFFFFF' : '#EEF2F7')
+      .backgroundColor(this.activeRootId === root.id ? C_ELEVATED : C_FILL_3)
       .margin({ right: 8 })
 
       Column() {
@@ -227,7 +240,7 @@ export struct Sidebar {
           .width('100%')
         Text(this.rootSub(root))
           .fontSize(11)
-          .fontColor(this.activeRootId === root.id ? '#5B7FC7' : C_TEXT_3)
+          .fontColor(this.activeRootId === root.id ? C_ACCENT_SUB : C_TEXT_3)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -255,8 +268,8 @@ export struct Sidebar {
         Text('不可用')
           .fontSize(10)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#C4322B')
-          .backgroundColor('#FEF3F2')
+          .fontColor(C_RED)
+          .backgroundColor(C_RED_BG)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
           .borderRadius(5)
           .margin({ left: 4 })
@@ -272,7 +285,7 @@ export struct Sidebar {
     .padding({ left: 10, right: 10 })
     .borderRadius(11)
     .backgroundColor(this.activeRootId === root.id ? C_ACCENT_SOFT :
-      (this.hoverKey === root.id ? '#F1F5FA' : Color.Transparent))
+      (this.hoverKey === root.id ? C_HOVER_SOFT : Color.Transparent))
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = root.id;
@@ -302,8 +315,8 @@ export struct Sidebar {
     .height(38)
     .justifyContent(FlexAlign.Center)
     .borderRadius(10)
-    .backgroundColor('#FFFFFF')
-    .border({ width: 1, color: '#C9D8F5', style: BorderStyle.Dashed })
+    .backgroundColor(C_SURFACE)
+    .border({ width: 1, color: C_ACCENT_DASHED_BORDER, style: BorderStyle.Dashed })
     .margin({ top: 8 })
     .onClick(() => {
       this.onAddRoot();
@@ -336,7 +349,7 @@ export struct Sidebar {
     .height(36)
     .padding({ left: 10, right: 10 })
     .borderRadius(9)
-    .backgroundColor(this.hoverKey === '__settings__' ? '#F1F5FA' : Color.Transparent)
+    .backgroundColor(this.hoverKey === '__settings__' ? C_HOVER_SOFT : Color.Transparent)
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = '__settings__';
@@ -364,7 +377,7 @@ export struct Sidebar {
       Text('F5')
         .fontSize(10)
         .fontColor(C_TEXT_4)
-        .backgroundColor('#F2F4F7')
+        .backgroundColor(C_FILL_2)
         .padding({ left: 5, right: 5, top: 2, bottom: 2 })
         .borderRadius(4)
     }
@@ -372,7 +385,7 @@ export struct Sidebar {
     .height(36)
     .padding({ left: 10, right: 10 })
     .borderRadius(9)
-    .backgroundColor(this.hoverKey === '__refresh__' && !this.scanning ? '#F1F5FA' : Color.Transparent)
+    .backgroundColor(this.hoverKey === '__refresh__' && !this.scanning ? C_HOVER_SOFT : Color.Transparent)
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = '__refresh__';
@@ -426,7 +439,7 @@ export struct Sidebar {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-    .backgroundColor('#FFFFFF')
+    .backgroundColor(C_SURFACE)
     .borderRadius(12)
     .border({ width: 1, color: C_BORDER_SOFT })
   }

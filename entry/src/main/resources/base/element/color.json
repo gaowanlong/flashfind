@@ -5,8 +5,276 @@
       "value": "#F6F7F9"
     },
     {
-      "name": "white",
+      "name": "bg",
+      "value": "#F6F7F9"
+    },
+    {
+      "name": "surface",
       "value": "#FFFFFF"
+    },
+    {
+      "name": "surface_2",
+      "value": "#FAFBFD"
+    },
+    {
+      "name": "surface_3",
+      "value": "#F7F9FB"
+    },
+    {
+      "name": "sidebar",
+      "value": "#F9FAFC"
+    },
+    {
+      "name": "detail",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "border",
+      "value": "#E5E9F0"
+    },
+    {
+      "name": "border_soft",
+      "value": "#EDF0F4"
+    },
+    {
+      "name": "border_input",
+      "value": "#DCE3EC"
+    },
+    {
+      "name": "text_1",
+      "value": "#17202E"
+    },
+    {
+      "name": "text_2",
+      "value": "#475467"
+    },
+    {
+      "name": "text_3",
+      "value": "#7A8699"
+    },
+    {
+      "name": "text_4",
+      "value": "#98A2B3"
+    },
+    {
+      "name": "text_meta",
+      "value": "#5D6B80"
+    },
+    {
+      "name": "text_kbd",
+      "value": "#5B6676"
+    },
+    {
+      "name": "accent",
+      "value": "#2563EB"
+    },
+    {
+      "name": "accent_dark",
+      "value": "#1D4FD7"
+    },
+    {
+      "name": "accent_soft",
+      "value": "#EAF2FF"
+    },
+    {
+      "name": "accent_border",
+      "value": "#BED4FF"
+    },
+    {
+      "name": "accent_sub",
+      "value": "#5B7FC7"
+    },
+    {
+      "name": "accent_focus_border",
+      "value": "#9FBCF8"
+    },
+    {
+      "name": "accent_disabled",
+      "value": "#C6D4EE"
+    },
+    {
+      "name": "accent_dashed_border",
+      "value": "#C9D8F5"
+    },
+    {
+      "name": "on_accent",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "amber",
+      "value": "#B45309"
+    },
+    {
+      "name": "amber_strong",
+      "value": "#D97706"
+    },
+    {
+      "name": "amber_bg",
+      "value": "#FFF7E6"
+    },
+    {
+      "name": "amber_border",
+      "value": "#F7DFB0"
+    },
+    {
+      "name": "red",
+      "value": "#C4322B"
+    },
+    {
+      "name": "red_bg",
+      "value": "#FEF3F2"
+    },
+    {
+      "name": "red_border",
+      "value": "#F7C9C5"
+    },
+    {
+      "name": "green",
+      "value": "#0E9F6E"
+    },
+    {
+      "name": "green_bg",
+      "value": "#EAF8F2"
+    },
+    {
+      "name": "info_bg",
+      "value": "#EFF6FF"
+    },
+    {
+      "name": "info_border",
+      "value": "#C7DBFF"
+    },
+    {
+      "name": "hover",
+      "value": "#F5F7FA"
+    },
+    {
+      "name": "hover_soft",
+      "value": "#F1F5FA"
+    },
+    {
+      "name": "fill_1",
+      "value": "#F4F6F9"
+    },
+    {
+      "name": "fill_2",
+      "value": "#F2F4F7"
+    },
+    {
+      "name": "fill_3",
+      "value": "#EEF2F7"
+    },
+    {
+      "name": "track",
+      "value": "#EEF1F5"
+    },
+    {
+      "name": "elevated",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "icon_muted",
+      "value": "#64748B"
+    },
+    {
+      "name": "arrow_muted",
+      "value": "#C5CCD6"
+    },
+    {
+      "name": "overlay",
+      "value": "#59000000"
+    },
+    {
+      "name": "shadow_drawer",
+      "value": "#33000000"
+    },
+    {
+      "name": "shadow_accent",
+      "value": "#332563EB"
+    },
+    {
+      "name": "shadow_knob",
+      "value": "#140F172A"
+    },
+    {
+      "name": "shadow_focus",
+      "value": "#1F2563EB"
+    },
+    {
+      "name": "shadow_box",
+      "value": "#0A0F172A"
+    },
+    {
+      "name": "kind_folder_bg",
+      "value": "#EAF2FF"
+    },
+    {
+      "name": "kind_folder_fg",
+      "value": "#2563EB"
+    },
+    {
+      "name": "kind_document_bg",
+      "value": "#EEF4FF"
+    },
+    {
+      "name": "kind_document_fg",
+      "value": "#2F6FEB"
+    },
+    {
+      "name": "kind_image_bg",
+      "value": "#FFF3E8"
+    },
+    {
+      "name": "kind_image_fg",
+      "value": "#D96A1E"
+    },
+    {
+      "name": "kind_video_bg",
+      "value": "#F2EDFF"
+    },
+    {
+      "name": "kind_video_fg",
+      "value": "#7452E8"
+    },
+    {
+      "name": "kind_audio_bg",
+      "value": "#E9F8F2"
+    },
+    {
+      "name": "kind_audio_fg",
+      "value": "#0D9468"
+    },
+    {
+      "name": "kind_archive_bg",
+      "value": "#FFF6E2"
+    },
+    {
+      "name": "kind_archive_fg",
+      "value": "#B87A0B"
+    },
+    {
+      "name": "kind_code_bg",
+      "value": "#E9F6F8"
+    },
+    {
+      "name": "kind_code_fg",
+      "value": "#0B8698"
+    },
+    {
+      "name": "kind_app_bg",
+      "value": "#FDEEF3"
+    },
+    {
+      "name": "kind_app_fg",
+      "value": "#C93B6B"
+    },
+    {
+      "name": "kind_other_bg",
+      "value": "#F0F3F7"
+    },
+    {
+      "name": "kind_other_fg",
+      "value": "#5F6B7C"
     }
   ]
 }

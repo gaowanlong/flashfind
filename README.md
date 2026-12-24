@@ -21,10 +21,11 @@
 | 查询语法 | 普通词、引号短语、`-否定`、`name:`、`path:`、`ext:`、`kind:`、`size:`、`date:`、`after:`、`before:`；非法值降级为普通词并在界面提示 |
 | 筛选 | 类型（文件夹/文档/图片/视频/音频/压缩包/代码/应用/其他）、修改时间（今天/近 7 天/近 30 天/今年）、大小（<1MB / 1–100MB / 100MB–1GB / >1GB）、索引位置 |
 | 排序 | 相关度、名称、修改时间、大小、类型；表头与下拉均可切换，重复点选切换升降序 |
-| 结果操作 | 打开（文件夹交给文件管理器）、在文件管理器中定位、复制完整路径、复制文件名、右键菜单 |
+| 结果操作 | 双击或 `Enter` 打开文件（扩展名 MIME 映射 80+；文件夹交给文件管理器）、在文件管理器中定位、复制完整路径、复制文件名、右键菜单 |
 | 排除规则 | 内置 `.git`、`node_modules`、`__pycache__`、`$RECYCLE.BIN` 等；支持目录名（任意层级同名）、绝对路径前缀、含 `/` 的相对路径片段；可增删，删除后自动全量重扫 |
 | 异常与提示 | 授权失效/仅会话有效/目录不可访问横幅、缓存损坏隔离并回退、索引写入失败提示、单目录 I/O 异常逐条登记、查询语法纠错提示、空状态引导 |
 | 桌面交互 | 侧栏索引范围 + 结果列表 + 右侧详情三栏；`LazyForEach` 虚拟列表；全键盘导航（见下表）；完整鼠标单击/双击/右键 |
+| 外观 | 深色模式：语义色板 + `resources/dark` 限定词，默认跟随系统深浅色；「索引设置 → 外观」可固定 跟随系统 / 浅色 / 深色，切换立即生效并持久化 |
 
 ### 快捷键
 
@@ -65,12 +66,14 @@ FlashFind/
     ├── build-profile.json5 / hvigorfile.ts / oh-package.json5
     └── src/main/
         ├── module.json5                # deviceTypes: 2in1；窗口最小尺寸；FILE_ACCESS_PERSIST 权限声明
-        ├── resources/base/             # 字符串、颜色、页面路由、SVG 线性图标与启动图标
+        ├── resources/
+        │   ├── base/                  # 浅色语义色板（element/color.json）、字符串、页面路由、SVG 图标
+        │   └── dark/                  # 深色语义色板（element/color.json，与 base 同名令牌一一对应）
         └── ets/
             ├── entryability/
-            │   └── EntryAbility.ets    # 加载 pages/Index，设置主窗口最小尺寸 1024×640
+            │   └── EntryAbility.ets    # 加载 pages/Index，应用外观偏好（setColorMode），设置主窗口最小尺寸 1024×640
             ├── common/
-            │   ├── Theme.ets           # 视觉常量（颜色、搜索框 id）
+            │   ├── Theme.ets           # 视觉语义常量（C_* → app.color.* 资源）、文件类型徽标配色、搜索框 id
             │   └── Notice.ets          # 顶部横幅数据模型 Notice / NoticeTone / NoticeAction
             ├── core/                   # 纯逻辑（可在 Node 中单测，不依赖 ArkUI / 系统 Kit）
             │   ├── Models.ets          # 枚举、FileRecord、查询/结果/扫描/异常等全部数据结构
@@ -78,14 +81,15 @@ FlashFind/
             │   ├── ExcludeRules.ets    # 排除规则规范化与 ExcludeMatcher（目录名/绝对路径/相对片段）
             │   ├── QueryParser.ets     # 查询词法、语法解析、时间/大小边界计算
             │   ├── Highlights.ets      # 高亮区间定位、合并与分段
-            │   ├── Formatters.ets      # 大小、数量、时间、友好路径（~）、徽标文字与配色
+            │   ├── Formatters.ets      # 大小、数量、时间、友好路径（~）、徽标文字
             │   └── SearchIndex.ets     # 内存倒排索引：三元组、过滤、评分、排序、增量变更与压缩
             ├── services/               # 系统能力封装与索引编排
             │   ├── PermissionService.ets  # 文件夹 Picker、URI↔路径、持久化/激活/回收授权
             │   ├── FileSystemScanner.ets  # 文件树增量扫描器（lstat 分块、快照、删除/异常收集）
             │   ├── Persistence.ets        # 索引快照原子写入、加载校验、损坏隔离
             │   ├── IndexService.ets       # 应用层编排：根目录、排除、扫描串行化、异常、搜索入口
-            │   └── FileActions.ets        # 打开 / 文件管理器定位 / 剪贴板复制
+            │   ├── FileActions.ets        # 打开（MIME 映射 + 重试 + 回退定位）/ 文件管理器定位 / 剪贴板复制
+            │   └── AppearanceService.ets   # 外观偏好持久化与系统 ColorMode 切换（跟随系统/浅色/深色）
             ├── components/
             │   ├── Sidebar.ets         # 左侧：品牌、索引范围列表、添加按钮、设置/刷新、健康卡片
             │   ├── SearchHeader.ets    # 搜索框、范围切换、筛选与排序下拉、语法错误提示
@@ -95,7 +99,7 @@ FlashFind/
             │   ├── FileDataSource.ets  # IDataSource 实现（整批替换触发 onDataReloaded）
             │   ├── DetailPanel.ets     # 右侧详情：元信息、打开/定位/复制、快捷键与语法提示
             │   ├── EmptyState.ets      # 无根目录 / 首次扫描中 / 索引为空 / 无结果 四种引导态
-            │   └── SettingsPanel.ets   # 索引设置抽屉：根目录管理、排除规则、异常、进度、统计
+            │   └── SettingsPanel.ets   # 索引设置抽屉：根目录管理、排除规则、异常、进度、外观切换、统计
             └── pages/
                 └── Index.ets           # 主页面：状态中心、搜索调度、快捷键分发、扫描流程与横幅生成
 ```
@@ -142,7 +146,9 @@ FlashFind/
 | `services/FileSystemScanner.ets` | 递归目录树，快照对比，产出 `ScanOutput`（`upserts`、`removedPaths`、`removedPrefixes`、`cache`、`issues`、`fatal*`） | 见 §5.2 增量扫描 |
 | `services/Persistence.ets` | 快照读写（`filesDir/flashfind-index.json`），版本校验、损坏隔离（改名 `*.corrupt-<ts>`）、临时文件 + `fsync` + `rename` 原子写入 | 写入失败返回 `SaveStatus` 而不抛错 |
 | `services/IndexService.ets` | 持有索引、根目录、排除规则、目录快照、异常列表；提供 `init/addRoot/reauthorizeRoot/removeRoot/scanRoot/canScanIncremental/addExclude/removeExclude/clearIssues/search` 等；扫描串行化、去重异常、上限 80 条 | 所有写操作后 `persist()`；UI 只读副本 |
-| `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyText`（系统剪贴板） | 统一返回 `ActionResult(ok, message)` |
+| `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色 | 组件禁止硬编码颜色；颜色值在 `resources/base`（浅色）与 `resources/dark`（深色）中定义，随颜色模式自动切换 |
+| `services/AppearanceService.ets` | 外观偏好读写（Preferences）、`ColorMode` 映射、`apply`（`ApplicationContext.setColorMode`） | 取值与 `ConfigurationConstant.ColorMode` 一致：`-1` 跟随系统 / `1` 浅色 / `0` 深色 |
+| `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`，80+ 扩展名 MIME 映射；带 `type` 失败后不带 `type` 重试，仍失败回退文件管理器并提示）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyText`（系统剪贴板） | 统一返回 `ActionResult(ok, message)`；`open` 失败不会静默 |
 | `pages/Index.ets` | 页面状态机：初始化、防抖搜索、扫描调度、权限/排除/移除流程、快捷键、横幅派生、空状态判定、设置抽屉开关 | 所有失败路径转成 toast 或横幅，不吞错 |
 | `components/*` | 纯展示 + 回调，不直接调用系统服务（仅 `ResultRow` 关闭菜单用 `UIContext.getContextMenuController()`） | `@Prop` 单向、`@Link` 仅搜索头部 5 个输入状态 |
 
@@ -380,16 +386,16 @@ SearchHeader.onChange ──► Index.onQueryChanged ──► scheduleSearch (1
 2. **焦点策略**：启动后自动聚焦搜索框；点击结果区域（列表/空状态）后重新聚焦搜索框，使键盘快捷键始终可用；点击设置抽屉内部时根容器不抢焦点（遮罩层不在结果区域内），保证排除规则输入框可正常输入中文/英文。
 3. **键盘优先**：`SearchHeader` 的 `TextInput.onKeyEvent` 与页面根 `Stack.onKeyEvent` 共用 `handleKey`；已处理的按键调用 `stopPropagation()`，未处理按键继续冒泡，不阻断输入法正常输入。设置抽屉打开时仅保留 `Ctrl+K`、`F5`、`Esc`，其余快捷键不穿透。
 4. **修饰键兼容**：通过 `event.getModifierKeyState(['Ctrl'])` / `['Shift']` 读取修饰键，并对不支持该方法的设备做降级（不崩溃，相关组合键失效）。
-5. **单击/双击/右键**：单击选中并刷新右侧详情；双击打开（文件夹交给文件管理器）；右键先选中再弹出 `bindContextMenu` 自定义菜单（打开 / 在文件管理器中显示 / 复制完整路径），每项先关闭菜单再执行动作；同时保留 `bindMenu` 下拉筛选与排序。
+5. **单击/双击/右键**：单击选中并刷新右侧详情（零延迟）；双击打开（文件夹交给文件管理器），双击在 `ResultRow.onClick` 内按「同一行两次点击间隔 ≤ 400ms」判定，不叠加 `TapGesture({count: 2})`，避免与单击手势竞争导致 2in1 上双击不触发；右键先选中再弹出 `bindContextMenu` 自定义菜单（打开 / 在文件管理器中显示 / 复制完整路径），每项先关闭菜单再执行动作；同时保留 `bindMenu` 下拉筛选与排序。
 6. **打开与定位策略**：
-   - 文件：`want.action.viewData` + URI + MIME + `FLAG_AUTH_READ_URI_PERMISSION`，由系统匹配默认应用；
+   - 文件：`want.action.viewData` + URI + MIME + `FLAG_AUTH_READ_URI_PERMISSION`，由系统匹配默认应用；带 `type` 失败后自动去掉 `type` 重试（部分文件仅按后缀匹配应用）；仍失败则回退为在文件管理器中显示并 toast 说明，避免「双击无反应」；
    - 目录：直接定位（由文件管理器打开）；
    - 定位：优先 `context.openLink('filemanager://openDirectory', { parameters: { fileUri } })`，失败回退显式 `startAbility` 文件管理器并携带 `fileUri`；
    - 不同系统版本文件管理器参数可能有差异，代码已做两层回退与失败 toast，真机需重点验证。
 7. **长文本与长路径**：结果行文件名单行省略，单击选中后详情面板展示完整名称（最多 4 行换行）；路径 `friendlyPath` 将 `/storage/Users/currentUser` 缩写为 `~` 但复制得到真实完整路径；详情面板路径支持选中复制（`CopyOptions.LocalDevice` + `WordBreak.BREAK_ALL`）。
 8. **状态不打断输入**：异常提示采用顶部非阻断横幅（最多 2 条 + 聚合入口）与 toast，不清空搜索词、不弹模态对话框；设置抽屉内的移除操作使用行内二次确认（“移除”→“确认移除/取消”），避免误删索引位置或误删排除规则触发全量重扫。
 9. **空状态引导**：未添加位置时引导添加文件夹；首次全量扫描时显示旋转指示与已发现项数；索引为空时提示刷新或检查设置；无结果时提示语法示例与一键清空搜索和筛选。
-10. **视觉**：浅色桌面工具风格（`#F6F7F9` 背景、白色卡片、蓝色 `#2563EB` 强调、琥珀 `#B45309` 提醒、红色 `#C4322B` 错误），14px 列表主文字与 16px 搜索词，信息密度接近桌面文件管理器；类型徽标按文件类别着色，高亮词使用加粗深蓝。
+10. **视觉与深浅色**：语义色板集中在 `resources/base/element/color.json`（浅色：`#F6F7F9` 背景、白色卡片、蓝色 `#2563EB` 强调、琥珀 `#B45309` 提醒、红色 `#C4322B` 错误）与 `resources/dark/element/color.json`（深色：`#0F1217` 背景、`#181C23` 卡片、提亮后的蓝/琥珀/红与对应的低饱和徽标底色），组件只引用 `Theme.ets` 的 `C_*` 常量，系统切换深浅色时资源限定词自动生效；「索引设置 → 外观」可固定浅色/深色或恢复跟随系统，偏好保存在 Preferences。14px 列表主文字与 16px 搜索词，信息密度接近桌面文件管理器；类型徽标按文件类别着色，高亮词使用加粗强调色。
 
 ---
 
@@ -491,7 +497,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 5. `./scripts/sign-hap.sh --install`
 
 ```bash
-./scripts/sign-hap.sh                 # 仅签名，产物 dist/flashfind-1.0.0-signed.hap
+./scripts/sign-hap.sh                 # 仅签名，产物 dist/flashfind-<版本>-signed.hap
 ./scripts/sign-hap.sh --install       # 签名 + 安装到唯一在线设备 + 启动
 ./scripts/sign-hap.sh --install --device 127.0.0.1:5555   # 多设备时指定
 ./scripts/sign-hap.sh --skip-build    # 复用已有 unsigned 产物
@@ -542,8 +548,8 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 **发布新版本**：
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
-gh release view v1.0.0                      # 查看附件与 URL
+git tag v1.1.0 && git push origin v1.1.0   # 触发工作流：构建 → 签名 → verify → 创建 Release
+gh release view v1.1.0                      # 查看附件与 URL
 gh run watch                                # 或实时查看本次 Actions 日志
 ```
 
@@ -577,6 +583,6 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载 `flashfind-1.0.0-signed.app.zip` 解压得到 `flashfind-1.0.0-signed.app` → 双击安装。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.1.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。

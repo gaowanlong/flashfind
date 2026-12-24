@@ -3,18 +3,28 @@ import {
   badgeText,
   fileTypeText,
   formatFullTime,
-  formatSize,
-  kindBadgeBackground,
-  kindBadgeColor
+  formatSize
 } from '../core/Formatters';
 import {
   C_ACCENT,
+  C_ACCENT_DARK,
   C_ACCENT_SOFT,
+  C_BORDER,
+  C_BORDER_INPUT,
   C_BORDER_SOFT,
+  C_DETAIL,
+  C_FILL_1,
+  C_HOVER,
+  C_ON_ACCENT,
+  C_SURFACE,
+  C_SURFACE_3,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
-  C_TEXT_4
+  C_TEXT_4,
+  C_TEXT_KBD,
+  kindBadgeBg,
+  kindBadgeFg
 } from '../common/Theme';
 
 class Shortcut {
@@ -78,19 +88,19 @@ export struct DetailPanel {
         Image($r('app.media.ic_folder'))
           .width(size * 0.46)
           .height(size * 0.46)
-          .fillColor(kindBadgeColor(rec.kind))
+          .fillColor(kindBadgeFg(rec.kind))
       } else {
         Text(badgeText(rec))
           .fontSize(badgeText(rec).length >= 4 ? size * 0.24 : size * 0.29)
           .fontWeight(FontWeight.Bold)
-          .fontColor(kindBadgeColor(rec.kind))
+          .fontColor(kindBadgeFg(rec.kind))
           .letterSpacing(0.4)
       }
     }
     .width(size)
     .height(size)
     .borderRadius(size * 0.27)
-    .backgroundColor(kindBadgeBackground(rec.kind))
+    .backgroundColor(kindBadgeBg(rec.kind))
   }
 
   @Builder
@@ -131,7 +141,7 @@ export struct DetailPanel {
           .width(26)
           .height(26)
           .borderRadius(8)
-          .backgroundColor('#F4F6F9')
+          .backgroundColor(C_FILL_1)
           .onClick(() => {
             this.onClose();
           })
@@ -163,12 +173,12 @@ export struct DetailPanel {
             Image($r('app.media.ic_external'))
               .width(15)
               .height(15)
-              .fillColor('#FFFFFF')
+              .fillColor(C_ON_ACCENT)
               .margin({ right: 6 })
             Text(rec.isDir ? '打开' : '打开')
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#FFFFFF')
+              .fontColor(C_ON_ACCENT)
           }
           .height(38)
           .layoutWeight(1)
@@ -193,8 +203,8 @@ export struct DetailPanel {
           .height(38)
           .layoutWeight(1)
           .justifyContent(FlexAlign.Center)
-          .backgroundColor('#FFFFFF')
-          .border({ width: 1, color: '#DCE3EC' })
+          .backgroundColor(C_SURFACE)
+          .border({ width: 1, color: C_BORDER_INPUT })
           .borderRadius(10)
           .margin({ left: 8 })
           .onClick(() => {
@@ -218,7 +228,7 @@ export struct DetailPanel {
           .height(30)
           .padding({ left: 8, right: 8 })
           .borderRadius(8)
-          .backgroundColor('#F5F7FA')
+          .backgroundColor(C_HOVER)
           .onClick(() => {
             this.onCopyPath(rec);
           })
@@ -236,7 +246,7 @@ export struct DetailPanel {
           .height(30)
           .padding({ left: 8, right: 8 })
           .borderRadius(8)
-          .backgroundColor('#F5F7FA')
+          .backgroundColor(C_HOVER)
           .margin({ left: 8 })
           .onClick(() => {
             this.onCopyName(rec);
@@ -269,7 +279,7 @@ export struct DetailPanel {
           .wordBreak(WordBreak.BREAK_ALL)
           .width('100%')
           .padding(10)
-          .backgroundColor('#F7F9FB')
+          .backgroundColor(C_SURFACE_3)
           .borderRadius(10)
 
         Row() {
@@ -357,9 +367,9 @@ export struct DetailPanel {
               .layoutWeight(1)
             Text(item.keys)
               .fontSize(10.5)
-              .fontColor('#5B6676')
-              .backgroundColor('#F4F6F9')
-              .border({ width: 1, color: '#E5E9F0' })
+              .fontColor(C_TEXT_KBD)
+              .backgroundColor(C_FILL_1)
+              .border({ width: 1, color: C_BORDER })
               .borderRadius(5)
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .maxLines(1)
@@ -387,7 +397,7 @@ export struct DetailPanel {
             Text(tip.syntax)
               .fontSize(11.5)
               .fontWeight(FontWeight.Medium)
-              .fontColor('#1D4FD7')
+              .fontColor(C_ACCENT_DARK)
               .lineHeight(16)
               .width('100%')
             Text(tip.desc)
@@ -398,7 +408,7 @@ export struct DetailPanel {
           }
           .width('100%')
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-          .backgroundColor('#F7F9FC')
+          .backgroundColor(C_SURFACE_3)
           .borderRadius(9)
           .margin({ bottom: 7 })
           .alignItems(HorizontalAlign.Start)
@@ -425,7 +435,7 @@ export struct DetailPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#FFFFFF')
+    .backgroundColor(C_DETAIL)
     .border({ width: { left: 1 }, color: C_BORDER_SOFT })
   }
 }

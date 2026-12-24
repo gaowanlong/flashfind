@@ -1,7 +1,11 @@
 import {
   C_ACCENT,
+  C_ACCENT_DARK,
   C_ACCENT_SOFT,
   C_BORDER,
+  C_ON_ACCENT,
+  C_SURFACE,
+  C_SURFACE_3,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
@@ -89,7 +93,7 @@ export struct EmptyState {
     Text(label)
       .fontSize(13.5)
       .fontWeight(FontWeight.Medium)
-      .fontColor('#FFFFFF')
+      .fontColor(C_ON_ACCENT)
       .backgroundColor(C_ACCENT)
       .borderRadius(10)
       .padding({ left: 18, right: 18, top: 10, bottom: 10 })
@@ -104,7 +108,7 @@ export struct EmptyState {
       .fontSize(13.5)
       .fontWeight(FontWeight.Medium)
       .fontColor(C_TEXT_2)
-      .backgroundColor('#FFFFFF')
+      .backgroundColor(C_SURFACE)
       .border({ width: 1, color: C_BORDER })
       .borderRadius(10)
       .padding({ left: 16, right: 16, top: 10, bottom: 10 })
@@ -157,7 +161,7 @@ export struct EmptyState {
         }
         .alignItems(VerticalAlign.Center)
         .padding({ left: 14, right: 16, top: 9, bottom: 9 })
-        .backgroundColor('#FFFFFF')
+        .backgroundColor(C_SURFACE)
         .borderRadius(10)
         .border({ width: 1, color: C_BORDER })
         .margin({ top: 18 })
@@ -199,17 +203,17 @@ export struct EmptyState {
             .width('100%')
           Text('kind:image size:>100mb   ·   ext:pdf,docx date:7d')
             .fontSize(11.5)
-            .fontColor('#1D4FD7')
+            .fontColor(C_ACCENT_DARK)
             .margin({ bottom: 5 })
             .width('100%')
           Text('path:项目/2026 报告   ·   -node_modules -draft')
             .fontSize(11.5)
-            .fontColor('#1D4FD7')
+            .fontColor(C_ACCENT_DARK)
             .width('100%')
         }
         .width(360)
         .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-        .backgroundColor('#F7F9FC')
+        .backgroundColor(C_SURFACE_3)
         .borderRadius(11)
         .margin({ top: 20 })
         .alignItems(HorizontalAlign.Center)

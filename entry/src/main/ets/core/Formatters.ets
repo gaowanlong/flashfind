@@ -1,4 +1,4 @@
-import { FileKind, FileRecord } from './Models';
+import { FileRecord } from './Models';
 import { kindLabel } from './FileClassifier';
 
 export function pad2(n: number): string {
@@ -127,50 +127,4 @@ export function badgeText(rec: FileRecord): string {
   }
   const upper: string = rec.ext.toUpperCase();
   return upper.length > 4 ? upper.substring(0, 4) : upper;
-}
-
-export function kindBadgeBackground(kind: FileKind): string {
-  switch (kind) {
-    case FileKind.FOLDER:
-      return '#EAF2FF';
-    case FileKind.DOCUMENT:
-      return '#EEF4FF';
-    case FileKind.IMAGE:
-      return '#FFF3E8';
-    case FileKind.VIDEO:
-      return '#F2EDFF';
-    case FileKind.AUDIO:
-      return '#E9F8F2';
-    case FileKind.ARCHIVE:
-      return '#FFF6E2';
-    case FileKind.CODE:
-      return '#E9F6F8';
-    case FileKind.APP:
-      return '#FDEEF3';
-    default:
-      return '#F0F3F7';
-  }
-}
-
-export function kindBadgeColor(kind: FileKind): string {
-  switch (kind) {
-    case FileKind.FOLDER:
-      return '#2563EB';
-    case FileKind.DOCUMENT:
-      return '#2F6FEB';
-    case FileKind.IMAGE:
-      return '#D96A1E';
-    case FileKind.VIDEO:
-      return '#7452E8';
-    case FileKind.AUDIO:
-      return '#0D9468';
-    case FileKind.ARCHIVE:
-      return '#B87A0B';
-    case FileKind.CODE:
-      return '#0B8698';
-    case FileKind.APP:
-      return '#C93B6B';
-    default:
-      return '#5F6B7C';
-  }
 }

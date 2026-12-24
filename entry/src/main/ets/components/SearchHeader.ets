@@ -12,13 +12,21 @@ import {
 import {
   C_ACCENT,
   C_ACCENT_BORDER,
+  C_ACCENT_FOCUS_BORDER,
   C_ACCENT_SOFT,
   C_AMBER,
   C_BORDER,
+  C_ELEVATED,
+  C_FILL_1,
+  C_SHADOW_BOX,
+  C_SHADOW_FOCUS,
+  C_SHADOW_KNOB,
+  C_SURFACE,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
   C_TEXT_4,
+  C_TRACK,
   SEARCH_INPUT_ID
 } from '../common/Theme';
 
@@ -164,8 +172,8 @@ export struct SearchHeader {
           .height(26)
           .padding({ left: 10, right: 10 })
           .borderRadius(7)
-          .backgroundColor(!this.matchPath ? '#FFFFFF' : Color.Transparent)
-          .shadow(!this.matchPath ? { radius: 3, color: '#140F172A', offsetY: 1 } : { radius: 0, color: '#00000000' })
+          .backgroundColor(!this.matchPath ? C_ELEVATED : Color.Transparent)
+          .shadow(!this.matchPath ? { radius: 3, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: '#00000000' })
           .onClick(() => {
             if (this.matchPath) {
               this.matchPath = false;
@@ -183,8 +191,8 @@ export struct SearchHeader {
           .height(26)
           .padding({ left: 10, right: 10 })
           .borderRadius(7)
-          .backgroundColor(this.matchPath ? '#FFFFFF' : Color.Transparent)
-          .shadow(this.matchPath ? { radius: 3, color: '#140F172A', offsetY: 1 } : { radius: 0, color: '#00000000' })
+          .backgroundColor(this.matchPath ? C_ELEVATED : Color.Transparent)
+          .shadow(this.matchPath ? { radius: 3, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: '#00000000' })
           .onClick(() => {
             if (!this.matchPath) {
               this.matchPath = true;
@@ -197,7 +205,7 @@ export struct SearchHeader {
     .height(32)
     .padding(3)
     .borderRadius(9)
-    .backgroundColor('#EEF1F5')
+    .backgroundColor(C_TRACK)
     .alignItems(VerticalAlign.Center)
   }
 
@@ -218,7 +226,7 @@ export struct SearchHeader {
     .height(32)
     .padding({ left: 10, right: 6 })
     .borderRadius(9)
-    .backgroundColor(this.kindFilter !== FileKind.ANY ? C_ACCENT_SOFT : '#FFFFFF')
+    .backgroundColor(this.kindFilter !== FileKind.ANY ? C_ACCENT_SOFT : C_SURFACE)
     .border({ width: 1, color: this.kindFilter !== FileKind.ANY ? C_ACCENT_BORDER : C_BORDER })
     .bindMenu(this.kindMenu())
   }
@@ -240,7 +248,7 @@ export struct SearchHeader {
     .height(32)
     .padding({ left: 10, right: 6 })
     .borderRadius(9)
-    .backgroundColor(this.timeFilter !== TimeFilter.ANY ? C_ACCENT_SOFT : '#FFFFFF')
+    .backgroundColor(this.timeFilter !== TimeFilter.ANY ? C_ACCENT_SOFT : C_SURFACE)
     .border({ width: 1, color: this.timeFilter !== TimeFilter.ANY ? C_ACCENT_BORDER : C_BORDER })
     .bindMenu(this.timeMenu())
   }
@@ -262,7 +270,7 @@ export struct SearchHeader {
     .height(32)
     .padding({ left: 10, right: 6 })
     .borderRadius(9)
-    .backgroundColor(this.sizeFilter !== SizeFilter.ANY ? C_ACCENT_SOFT : '#FFFFFF')
+    .backgroundColor(this.sizeFilter !== SizeFilter.ANY ? C_ACCENT_SOFT : C_SURFACE)
     .border({ width: 1, color: this.sizeFilter !== SizeFilter.ANY ? C_ACCENT_BORDER : C_BORDER })
     .bindMenu(this.sizeMenu())
   }
@@ -346,7 +354,7 @@ export struct SearchHeader {
           .width(24)
           .height(24)
           .borderRadius(12)
-          .backgroundColor('#EEF1F5')
+          .backgroundColor(C_TRACK)
           .margin({ left: 8 })
           .onClick(() => {
             this.clearAndFocus();
@@ -355,8 +363,8 @@ export struct SearchHeader {
           Text('Ctrl K')
             .fontSize(11)
             .fontColor(C_TEXT_3)
-            .backgroundColor('#F4F6F9')
-            .border({ width: 1, color: '#E6EAF0' })
+            .backgroundColor(C_FILL_1)
+            .border({ width: 1, color: C_BORDER })
             .borderRadius(6)
             .padding({ left: 7, right: 7, top: 3, bottom: 3 })
             .margin({ left: 8 })
@@ -365,10 +373,10 @@ export struct SearchHeader {
       .width('100%')
       .height(54)
       .padding({ left: 16, right: 13 })
-      .backgroundColor('#FFFFFF')
+      .backgroundColor(C_SURFACE)
       .borderRadius(14)
-      .border({ width: 1, color: this.focused ? '#9FBCF8' : C_BORDER })
-      .shadow(this.focused ? { radius: 12, color: '#1F2563EB', offsetY: 3 } : { radius: 6, color: '#0A0F172A', offsetY: 2 })
+      .border({ width: 1, color: this.focused ? C_ACCENT_FOCUS_BORDER : C_BORDER })
+      .shadow(this.focused ? { radius: 12, color: C_SHADOW_FOCUS, offsetY: 3 } : { radius: 6, color: C_SHADOW_BOX, offsetY: 2 })
 
       Row() {
         Row() {

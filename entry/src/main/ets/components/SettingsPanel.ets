@@ -9,18 +9,33 @@ import {
 } from '../core/Models';
 import { formatNumber, formatRelativeTime, friendlyPath } from '../core/Formatters';
 import {
+  APPEARANCE_DARK,
+  APPEARANCE_LIGHT,
+  APPEARANCE_SYSTEM
+} from '../services/AppearanceService';
+import {
   C_ACCENT,
+  C_ACCENT_BORDER,
+  C_ACCENT_DISABLED,
   C_ACCENT_SOFT,
   C_AMBER,
   C_AMBER_BG,
   C_AMBER_BORDER,
   C_BORDER,
   C_BORDER_SOFT,
+  C_FILL_1,
+  C_FILL_2,
   C_GREEN,
   C_GREEN_BG,
+  C_ON_ACCENT,
+  C_OVERLAY,
   C_RED,
   C_RED_BG,
   C_RED_BORDER,
+  C_SHADOW_DRAWER,
+  C_SURFACE,
+  C_SURFACE_2,
+  C_SURFACE_3,
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
@@ -46,7 +61,10 @@ export struct SettingsPanel {
   @Prop nowMs: number = 0;
   @Prop saveOk: boolean = true;
   @Prop saveMessage: string = '';
+  @Prop appearance: number = APPEARANCE_SYSTEM;
   onClose: () => void = () => {
+  };
+  onAppearanceChange: (mode: number) => void = () => {
   };
   onAddRoot: () => void = () => {
   };
@@ -83,7 +101,7 @@ export struct SettingsPanel {
     return '待扫描';
   }
 
-  private statusFg(status: RootStatus): string {
+  private statusFg(status: RootStatus): Resource {
     if (status === RootStatus.READY) {
       return C_GREEN;
     }
@@ -96,7 +114,7 @@ export struct SettingsPanel {
     return C_TEXT_3;
   }
 
-  private statusBg(status: RootStatus): string {
+  private statusBg(status: RootStatus): Resource {
     if (status === RootStatus.READY) {
       return C_GREEN_BG;
     }
@@ -106,7 +124,7 @@ export struct SettingsPanel {
     if (status === RootStatus.UNAVAILABLE) {
       return C_RED_BG;
     }
-    return '#F2F4F7';
+    return C_FILL_2;
   }
 
   private issueLabel(code: IssueCode): string {
@@ -128,11 +146,18 @@ export struct SettingsPanel {
     return '读写异常';
   }
 
-  private issueFg(code: IssueCode): string {
+  private issueFg(code: IssueCode): Resource {
     if (code === IssueCode.CACHE_CORRUPTED || code === IssueCode.SCAN_LIMIT) {
       return C_AMBER;
     }
     return C_RED;
+  }
+
+  private issueBg(code: IssueCode): Resource {
+    if (code === IssueCode.CACHE_CORRUPTED || code === IssueCode.SCAN_LIMIT) {
+      return C_AMBER_BG;
+    }
+    return C_RED_BG;
   }
 
   private phaseLabel(phase: ScanPhase): string {
@@ -189,7 +214,28 @@ export struct SettingsPanel {
   }
 
   @Builder
-  SmallButton(label: string, fg: string, bg: string, borderColor: string, action: () => void) {
+  AppearanceChip(mode: number, label: string) {
+    Row() {
+      Text(label)
+        .fontSize(12.5)
+        .fontWeight(this.appearance === mode ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.appearance === mode ? C_ACCENT : C_TEXT_2)
+    }
+    .height(34)
+    .padding({ left: 14, right: 14 })
+    .borderRadius(9)
+    .backgroundColor(this.appearance === mode ? C_ACCENT_SOFT : C_SURFACE)
+    .border({ width: 1, color: this.appearance === mode ? C_ACCENT_BORDER : C_BORDER })
+    .margin({ right: 8 })
+    .onClick(() => {
+      if (this.appearance !== mode) {
+        this.onAppearanceChange(mode);
+      }
+    })
+  }
+
+  @Builder
+  SmallButton(label: string, fg: Resource, bg: Resource, borderColor: Resource, action: () => void) {
     Text(label)
       .fontSize(12)
       .fontWeight(FontWeight.Medium)
@@ -305,15 +351,15 @@ export struct SettingsPanel {
 
       Row() {
         if (root.status === RootStatus.NEEDS_AUTH) {
-          this.SmallButton('重新授权', '#FFFFFF', C_ACCENT, C_ACCENT, () => {
+          this.SmallButton('重新授权', C_ON_ACCENT, C_ACCENT, C_ACCENT, () => {
             this.onReauth(root.id);
           })
         } else {
-          this.SmallButton('重新授权', C_TEXT_2, '#FFFFFF', C_BORDER, () => {
+          this.SmallButton('重新授权', C_TEXT_2, C_SURFACE, C_BORDER, () => {
             this.onReauth(root.id);
           })
         }
-        this.SmallButton('重建索引', C_TEXT_2, '#FFFFFF', C_BORDER, () => {
+        this.SmallButton('重建索引', C_TEXT_2, C_SURFACE, C_BORDER, () => {
           this.onRebuild(root.id);
         })
         Blank()
@@ -322,7 +368,7 @@ export struct SettingsPanel {
             .fontSize(11)
             .fontColor(C_RED)
             .margin({ right: 6 })
-          this.SmallButton('确认移除', '#FFFFFF', C_RED, C_RED, () => {
+          this.SmallButton('确认移除', C_ON_ACCENT, C_RED, C_RED, () => {
             this.confirmRemoveId = '';
             this.onRemoveRoot(root.id);
           })
@@ -338,7 +384,7 @@ export struct SettingsPanel {
             .fontSize(11)
             .fontColor(C_TEXT_4)
         } else {
-          this.SmallButton('移除', C_RED, '#FFFFFF', C_RED_BORDER, () => {
+          this.SmallButton('移除', C_RED, C_SURFACE, C_RED_BORDER, () => {
             this.confirmRemoveId = root.id;
           })
         }
@@ -349,7 +395,7 @@ export struct SettingsPanel {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 11, bottom: 11 })
-    .backgroundColor('#FFFFFF')
+    .backgroundColor(C_SURFACE)
     .borderRadius(12)
     .border({ width: 1, color: root.status === RootStatus.NEEDS_AUTH ? C_AMBER_BORDER : C_BORDER_SOFT })
     .margin({ bottom: 8 })
@@ -368,7 +414,7 @@ export struct SettingsPanel {
           .fontSize(10)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.issueFg(issue.code))
-          .backgroundColor(this.issueFg(issue.code) === C_AMBER ? C_AMBER_BG : C_RED_BG)
+          .backgroundColor(this.issueBg(issue.code))
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
           .borderRadius(5)
         Text(formatRelativeTime(issue.time, this.nowMs))
@@ -406,7 +452,7 @@ export struct SettingsPanel {
     }
     .width('100%')
     .padding({ left: 11, right: 11, top: 9, bottom: 9 })
-    .backgroundColor('#FAFBFD')
+    .backgroundColor(C_SURFACE_2)
     .borderRadius(10)
     .border({ width: 1, color: C_BORDER_SOFT })
     .margin({ bottom: 7 })
@@ -454,7 +500,7 @@ export struct SettingsPanel {
       .width(30)
       .height(30)
       .borderRadius(9)
-      .backgroundColor('#F4F6F9')
+      .backgroundColor(C_FILL_1)
       .onClick(() => {
         this.onClose();
       })
@@ -470,7 +516,7 @@ export struct SettingsPanel {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#59000000')
+        .backgroundColor(C_OVERLAY)
         .onClick(() => {
           this.onClose();
         })
@@ -517,7 +563,7 @@ export struct SettingsPanel {
               }
               .width('100%')
               .padding({ top: 18, bottom: 18, left: 14, right: 14 })
-              .backgroundColor('#FAFBFD')
+              .backgroundColor(C_SURFACE_2)
               .borderRadius(12)
               .border({ width: 1, color: C_BORDER_SOFT, style: BorderStyle.Dashed })
             } else {
@@ -540,7 +586,7 @@ export struct SettingsPanel {
                 .fontColor(C_TEXT)
                 .placeholderColor(C_TEXT_4)
                 .placeholderFont({ size: 12 })
-                .backgroundColor('#F7F9FB')
+                .backgroundColor(C_SURFACE_3)
                 .borderRadius(9)
                 .border({ width: 1, color: C_BORDER })
                 .padding({ left: 10, right: 10 })
@@ -554,8 +600,8 @@ export struct SettingsPanel {
               Text('添加')
                 .fontSize(12.5)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
-                .backgroundColor(this.newExclude.trim().length > 0 ? C_ACCENT : '#C6D4EE')
+                .fontColor(C_ON_ACCENT)
+                .backgroundColor(this.newExclude.trim().length > 0 ? C_ACCENT : C_ACCENT_DISABLED)
                 .borderRadius(9)
                 .padding({ left: 14, right: 14, top: 9, bottom: 9 })
                 .margin({ left: 8 })
@@ -576,7 +622,7 @@ export struct SettingsPanel {
                 Text('移除')
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor('#FFFFFF')
+                  .fontColor(C_ON_ACCENT)
                   .backgroundColor(C_RED)
                   .borderRadius(7)
                   .padding({ left: 10, right: 10, top: 5, bottom: 5 })
@@ -620,8 +666,8 @@ export struct SettingsPanel {
                 }
                 .height(28)
                 .padding({ left: 9, right: 8 })
-                .backgroundColor('#F4F6F9')
-                .border({ width: 1, color: '#E6EAF0' })
+                .backgroundColor(C_FILL_1)
+                .border({ width: 1, color: C_BORDER })
                 .borderRadius(8)
                 .margin({ right: 6, bottom: 6 })
                 .alignItems(VerticalAlign.Center)
@@ -646,7 +692,7 @@ export struct SettingsPanel {
                   .fontColor(C_TEXT_2)
                   .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                   .borderRadius(7)
-                  .backgroundColor('#F2F4F7')
+                  .backgroundColor(C_FILL_2)
                   .onClick(() => {
                     this.onClearIssues();
                   })
@@ -751,6 +797,16 @@ export struct SettingsPanel {
               .alignItems(HorizontalAlign.Start)
             }
 
+            // ---------------- 外观 ----------------
+            this.SectionTitle('外观', '深色模式可跟随系统自动切换，也可以在这里固定为浅色或深色。');
+            Row() {
+              this.AppearanceChip(APPEARANCE_SYSTEM, '跟随系统')
+              this.AppearanceChip(APPEARANCE_LIGHT, '浅色')
+              this.AppearanceChip(APPEARANCE_DARK, '深色')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
             // ---------------- 索引统计 ----------------
             this.SectionTitle('索引信息', '索引仅保存在本机应用沙箱中，不会上传任何文件名或路径。')
             Row() {
@@ -761,7 +817,7 @@ export struct SettingsPanel {
             }
             .width('100%')
             .padding({ left: 13, right: 13, top: 12, bottom: 12 })
-            .backgroundColor('#FAFBFD')
+            .backgroundColor(C_SURFACE_2)
             .borderRadius(11)
             .border({ width: 1, color: C_BORDER_SOFT })
 
@@ -784,9 +840,9 @@ export struct SettingsPanel {
       }
       .width(500)
       .height('100%')
-      .backgroundColor('#FFFFFF')
+      .backgroundColor(C_SURFACE)
       .borderRadius({ topLeft: 16, bottomLeft: 16 })
-      .shadow({ radius: 30, color: '#33000000', offsetX: -6 })
+      .shadow({ radius: 30, color: C_SHADOW_DRAWER, offsetX: -6 })
     }
     .width('100%')
     .height('100%')

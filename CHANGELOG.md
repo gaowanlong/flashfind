@@ -3,6 +3,27 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每个版本的条目即 GitHub Release 说明的来源
 （发布说明文件见 `docs/release-notes-v<版本>.md`）。
 
+## [1.1.0] - 2026-12-24
+
+### 新增
+
+**深色模式**
+
+- 新增语义色板：`resources/base/element/color.json`（浅色）与 `resources/dark/element/color.json`（深色），68 个同名语义令牌（背景/容器/描边/文本层级/强调色/状态色/遮罩阴影/文件类型徽标）
+- 全部组件与页面移除颜色字面量，统一引用 `common/Theme.ets` 的 `C_*` 资源常量；`kindBadgeBackground/kindBadgeColor` 从 `core/Formatters.ets` 迁至 `Theme.ets` 的 `kindBadgeBg/kindBadgeFg`（返回 `Resource`）
+- 默认跟随系统深浅色（`EntryAbility` 在页面加载后调用 `ApplicationContext.setColorMode`）；「索引设置 → 外观」新增 跟随系统 / 浅色 / 深色 手动切换，切换即时生效并持久化到 Preferences（`services/AppearanceService.ets`）
+- 启动窗口背景 `start_window_background` 增加深色值；深色下提亮强调色/状态色、适配徽标底色、浮层遮罩与阴影
+
+**双击打开与打开动作增强**
+
+- `ResultRow` 双击打开改为在 `onClick` 内按「同一行两次点击间隔 ≤ 400ms」判定，移除与单击冲突的 `TapGesture({ count: 2 })`，单击选中零延迟、2in1 鼠标/触控板双击稳定触发；右键菜单「打开」提示更新为「双击 / Enter」
+- `FileActions.open` 扩充常见扩展名 MIME 映射（文档/图片/视频/音频/压缩包/源码等 80+）；带 `type` 的 `viewData` 失败后自动不带 `type` 重试；仍失败则回退到文件管理器并 toast 说明，不再出现「双击无反应」
+
+### 修复
+
+- 修复结果行单击与双击手势竞争导致双击常不触发的问题
+- 修复设置面板异常标签背景用颜色值相等比较的问题（改为按异常码选择语义色 `issueBg`）
+
 ## [1.0.0] - 2026-12-24
 
 首个正式版本：面向 HarmonyOS PC（2in1 / 桌面形态）的本地文件快速搜索工具，交互参考 Everything。
@@ -65,4 +86,5 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
+[1.1.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.1.0
 [1.0.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.0.0
