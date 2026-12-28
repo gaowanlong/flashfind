@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "闪搜主模块",
   "main": "",
-  "author": "",
-  "license": "",
+  "author": "Allen Gao <gaowanlong@gmail.com>",
+  "license": "MIT",
   "dependencies": {}
 }

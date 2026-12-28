@@ -8,6 +8,9 @@
 - 目标设备：`deviceTypes: ["2in1"]`，窗口最小尺寸 1024 × 640
 - SDK：HarmonyOS 26.0.1（API 26；`build-profile.json5` 写作 `"26.0.1"`），DevEco Studio 26.0.1 验证编译通过（同时保留模拟器实测记录，见 §9）
 - 仓库：<https://github.com/gaowanlong/flashfind> ；带签名的安装包见 [Releases](https://github.com/gaowanlong/flashfind/releases)（推送 `v*` tag 由 GitHub Actions 自动构建、签名并发布，见 §11.4）
+- 版本：`1.4.1`（唯一来源为 `AppScope/app.json5` 的 `versionName` / `versionCode`；应用内「索引设置 → 关于」运行时从包信息读取展示，见 §12）
+- 作者：Allen Gao <gaowanlong@gmail.com> · 版权：Copyright © 2026 Allen Gao
+- 开源协议：[MIT License](LICENSE)
 - 数据全部留在本机应用沙箱，不联网、不上传任何文件名或路径
 
 ---
@@ -50,8 +53,9 @@
 ```text
 FlashFind/
 ├── AppScope/
-│   ├── app.json5                       # bundleName: com.longge.flashfind，应用级配置
+│   ├── app.json5                       # bundleName: com.longge.flashfind；versionName/versionCode（版本号唯一来源）
 │   └── resources/base/                 # 应用图标（分层图标）与应用名
+├── LICENSE                             # MIT License（Copyright (c) 2026 Allen Gao <gaowanlong@gmail.com>）
 ├── build-profile.json5                 # 产品/模块配置（签名不入库，见 §11）
 ├── .gitignore                          # 排除构建产物、dist/ 与 signing/ 私密材料
 ├── oh-package.json5 / hvigorfile.ts / hvigor/
@@ -77,6 +81,7 @@ FlashFind/
             │   └── EntryAbility.ets    # 加载 pages/Index，应用外观偏好（setColorMode），设置主窗口最小尺寸 1024×640
             ├── common/
             │   ├── Theme.ets           # 视觉语义常量（C_* → app.color.* 资源）、文件类型徽标配色、搜索框 id
+            │   ├── AppInfo.ets         # 应用名、版本兜底、作者、版权与 MIT 许可全文（应用内「关于」与 LICENSE 同步）
             │   └── Notice.ets          # 顶部横幅数据模型 Notice / NoticeTone / NoticeAction
             ├── core/                   # 纯逻辑（可在 Node 中单测，不依赖 ArkUI / 系统 Kit）
             │   ├── Models.ets          # 枚举、FileRecord、查询/结果/扫描/异常等全部数据结构
@@ -103,7 +108,7 @@ FlashFind/
             │   ├── FileDataSource.ets  # IDataSource 实现（整批替换触发 onDataReloaded）
             │   ├── DetailPanel.ets     # 右侧详情：元信息、打开/定位/复制、快捷键与语法提示
             │   ├── EmptyState.ets      # 无根目录 / 首次扫描中 / 索引为空 / 无结果 四种引导态
-            │   └── SettingsPanel.ets   # 索引设置抽屉：根目录管理、排除规则、异常、进度、外观切换、统计
+            │   └── SettingsPanel.ets   # 索引设置抽屉：根目录管理、排除规则、异常、进度、外观切换、统计、关于（版本/作者/版权/MIT 协议）
             └── pages/
                 └── Index.ets           # 主页面：状态中心、搜索调度、快捷键分发、扫描流程与横幅生成
 ```
@@ -593,6 +598,22 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.3.0-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.4.1-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。
+
+---
+
+## 12. 开源许可与版权
+
+| 项目 | 内容 | 所在位置 |
+| --- | --- | --- |
+| 作者 | Allen Gao <gaowanlong@gmail.com> | `LICENSE`、`oh-package.json5`、`entry/oh-package.json5`、应用内「索引设置 → 关于」 |
+| 版权声明 | Copyright (c) 2026 Allen Gao <gaowanlong@gmail.com> | 同上；应用内显示为「© 2026 Allen Gao」 |
+| 开源协议 | **MIT License**（全文见 [`LICENSE`](LICENSE)） | 仓库根目录 `LICENSE`；应用内「关于 → MIT License → 查看全文」可展开完整协议（文本可选中复制） |
+| 版本号 | `versionName: 1.4.1` / `versionCode: 1040100` | 唯一来源 `AppScope/app.json5`；应用包信息（系统「应用管理」）与应用内「关于」均读取该值，界面通过 `bundleManager.getBundleInfoForSelfSync` 动态获取，不维护第二份版本号 |
+| 作者 / 许可元数据 | `author` / `license: MIT` | 根目录与 `entry/` 的 `oh-package.json5` |
+
+- 发版时只需更新 `AppScope/app.json5` 的 `versionName` / `versionCode`，并把 `common/AppInfo.ets` 的 `APP_VERSION_FALLBACK` 同步为新版本（该值仅在预览器等读不到包信息的环境兜底展示，正常安装运行时不会用到）。
+- 应用内版权与许可文案集中在 `entry/src/main/ets/common/AppInfo.ets`，修改许可时请同步更新根目录 `LICENSE` 与本节内容，保持三处一致。
+- 第三方依赖：当前工程未引入第三方库（`oh-package.json5` 的 `dependencies` / `devDependencies` 为空），无额外许可清单需要分发。

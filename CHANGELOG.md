@@ -3,6 +3,19 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每个版本的条目即 GitHub Release 说明的来源
 （发布说明文件见 `docs/release-notes-v<版本>.md`）。
 
+## [1.4.1] - 2026-12-28
+
+### 新增
+
+- 新增仓库根目录 `LICENSE`：**MIT License**，版权声明 `Copyright (c) 2026 Allen Gao <gaowanlong@gmail.com>`
+- 应用内新增「索引设置 → 关于」区块：
+  - 展示应用名「闪搜 FlashFind」与版本号徽标（运行时通过 `bundleManager.getBundleInfoForSelfSync` 读取 `AppScope/app.json5` 的 `versionName`，不维护第二份版本号；读取失败时回退内置值）
+  - 展示作者 `Allen Gao <gaowanlong@gmail.com>`、版权 `© 2026 Allen Gao`、开源协议 `MIT License`
+  - 「查看全文 / 收起协议」可展开或收起 MIT 协议全文，作者、版权与协议文本均支持选中复制
+- 新增 `common/AppInfo.ets`：集中维护应用名、标语、版本兜底值、作者、版权与 MIT 协议全文，界面与 `LICENSE` 保持一致
+- `oh-package.json5` 与 `entry/oh-package.json5` 补充 `author: "Allen Gao <gaowanlong@gmail.com>"` 与 `license: "MIT"`
+- README 新增「12. 开源许可与版权」章节（作者 / 版权 / 协议 / 版本号位置与各落点清单），顶部信息列表同步补充版本、作者与协议
+
 ## [1.4.0] - 2026-12-24
 
 ### 新增
@@ -149,6 +162,7 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
+[1.4.1]: https://github.com/gaowanlong/flashfind/releases/tag/v1.4.1
 [1.4.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.4.0
 [1.3.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.3.0
 [1.2.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.2.0
