@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### 改进（正确性 / 原地修改兜底策略，P1-5）
+
+- **新增 `core/ScanPolicy.ets`**（纯逻辑，可单测）：`shouldAutoFull(root, nowMs, intervalMs?)`（距上次完整校验 ≥ 24 小时返回 true；缺失记录 / 时钟回拨 / 非法时间返回 false）、`sigMtimeMs(sig)` / `sigName(sig)`（解析目录缓存签名 `name\u0001mtimeMs\u0001size`，畸形返回 0 / 空串）、`dirNeedsFullListing(entry, nowMs, windowMs?)`（旧缓存中存在 7 天内修改过的直接子文件时返回 true；子目录不计、未来时间保守视为近期）、`latestFullScanAt(roots)`、`describeFullScanAge(roots, nowMs)`
+- **超期自动完整校验**：`IndexService.scanRoot` 收到增量请求且 `shouldAutoFull` 为真时自动以完整校验执行（`wantFull`，清空旧目录缓存、全量扫描并更新 `lastFullScanAt`），`ScanReport` 新增 `autoFull`；`IndexRoot.lastFullScanAt` 语义与存储不变
+- **活跃目录定向重列**：`FileSystemScanner` 的「目录 mtime 未变可跳过」判定先检查 `dirNeedsFullListing(cached, state.nowMs)`，命中则强制重新列举该目录（按签名差异只刷新被原地改写的文件，其余仍跳过）；`ScanState` 新增整轮固定的 `nowMs`
+- **界面显眼化**：设置抽屉「索引信息」显示 `describeFullScanAge` 文案并新增「完整校验全部位置」按钮（`onFullRefresh → refreshAll(true)`，扫描中禁用）；索引位置卡片显示「上次完整校验 X 前」；提示文字更新为 24 小时自动完整校验 / 7 天活跃目录重列 / 可手动完整校验
+- 测试：`scripts/run-core-tests.mjs` 新增 8 个用例（用例总数 159 → 167）：常量与 Limits 一致、`shouldAutoFull` 间隔边界 / 缺失 / 时钟回拨 / 自定义间隔 / 非法入参、签名解析（正常 / 名称含分隔符 / 8 类畸形）、`dirNeedsFullListing` 窗口边界与非法入参、子目录近期修改不计入与真实场景（2 天 / 8 天）、`describeFullScanAge` 全分支、4,000 组随机输入对照独立参考模型、10×100,001 条签名判定（实测约 90 ms）与 100,000 次签名解析（约 10 ms）性能
+- API 26 release 构建通过
+
 ### 改进（可维护性 / 页面与设置抽屉拆分，P1-1）
 
 - **新增 `core/Notices.ets`**（纯逻辑，可单测）：`NoticeInput / Notice` 类型与 `findRootName(roots, rootId)`、`deriveNotices(input)`——从根目录、异常、保存状态、额外提示与已忽略 id 派生顶部横幅，顺序固定为 `extraNotices → save_fail → auth_<n> → persist_<n> → unavail_<n> → global_<code>（最多 2 条）→ issues_<n>`，按 rootId 去重、不修改入参；页面 `buildNotices()` 删除，改为 `refreshNotices()` 调纯函数

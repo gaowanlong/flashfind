@@ -31,6 +31,7 @@ import {
 } from '../core/FileClassifier';
 import { validateNewName } from '../core/RenameRules';
 import { SaveScheduler } from '../core/SaveScheduler';
+import { shouldAutoFull } from '../core/ScanPolicy';
 import { GateKind, GateLease, OperationGate, gateBusyMessage } from '../core/OperationGate';
 import {
   APPLY_BATCH_RECORDS,
@@ -1329,10 +1330,14 @@ export class IndexService {
       }
     }
     const startedAt: number = Date.now();
+    // 原地修改兜底：增量请求距上次完整校验超过阈值时自动升级为完整校验（时钟回拨不触发）
+    const autoFull: boolean = !full && shouldAutoFull(root, startedAt);
+    report.autoFull = autoFull;
+    const wantFull: boolean = full || autoFull;
 
-    const oldCache: Map<string, DirCacheEntry> = full ? new Map() : this.collectCacheUnder(root.path);
+    const oldCache: Map<string, DirCacheEntry> = wantFull ? new Map() : this.collectCacheUnder(root.path);
     // 请求增量但没有任何目录快照时，自动升级为全量，保证结果完整
-    const effectiveFull: boolean = full || oldCache.size === 0 || root.lastFullScanAt === 0;
+    const effectiveFull: boolean = wantFull || oldCache.size === 0 || root.lastFullScanAt === 0;
     report.full = effectiveFull;
 
     try {

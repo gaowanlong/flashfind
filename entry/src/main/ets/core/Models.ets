@@ -277,6 +277,8 @@ export class ScanReport {
   rootId: string = '';
   rootName: string = '';
   full: boolean = true;
+  /** 请求为增量，但因距上次完整校验超过 AUTO_FULL_INTERVAL_MS 被自动升级为完整校验 */
+  autoFull: boolean = false;
   fatal: boolean = false;
   /** 未执行：索引服务正被其它扫描或修改操作占用（errorMessage 为统一 busy 提示） */
   busy: boolean = false;

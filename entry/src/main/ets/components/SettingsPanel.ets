@@ -6,6 +6,7 @@ import {
   ScanProgress
 } from '../core/Models';
 import { formatNumber, friendlyPath } from '../core/Formatters';
+import { describeFullScanAge } from '../core/ScanPolicy';
 import { APPEARANCE_SYSTEM } from '../services/AppearanceService';
 import {
   C_ACCENT,
@@ -66,6 +67,8 @@ export struct SettingsPanel {
   onRemoveExclude: (rule: string) => void = () => {
   };
   onClearIssues: () => void = () => {
+  };
+  onFullRefresh: () => void = () => {
   };
 
   private phaseLabel(phase: ScanPhase): string {
@@ -270,7 +273,33 @@ export struct SettingsPanel {
             .borderRadius(11)
             .border({ width: 1, color: C_BORDER_SOFT })
 
-            Text('增量扫描只重新读取目录修改时间发生变化的文件夹；如需捕获目录内文件被原地改写等情况，请定期执行「重建索引」（Shift + F5）。')
+            Row() {
+              Text(describeFullScanAge(this.roots, this.nowMs))
+                .fontSize(11.5)
+                .fontColor(C_TEXT_3)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (this.roots.length > 0) {
+                Text('完整校验全部位置')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.scanning ? C_TEXT_4 : C_ACCENT)
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .backgroundColor(this.scanning ? C_FILL_1 : C_ACCENT_SOFT)
+                  .borderRadius(8)
+                  .onClick(() => {
+                    if (!this.scanning) {
+                      this.onFullRefresh();
+                    }
+                  })
+              }
+            }
+            .width('100%')
+            .margin({ top: 10 })
+            .alignItems(VerticalAlign.Center)
+
+            Text('增量扫描只重新读取目录修改时间变化的文件夹；距上次完整校验超过 24 小时会自动升级为完整校验，最近 7 天内修改过的文件所在目录也会强制重新列举。仍可点「完整校验全部位置」或按 Shift + F5 立即完整校验。')
               .fontSize(11)
               .fontColor(C_TEXT_4)
               .lineHeight(17)

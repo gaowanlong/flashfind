@@ -1244,6 +1244,9 @@ struct Index {
           },
           onClearIssues: () => {
             this.clearIssuesFlow();
+          },
+          onFullRefresh: () => {
+            this.refreshAll(true);
           }
         })
       }

@@ -85,6 +85,7 @@ const SCN = core('ScanControl.js');
 const FE = core('FileErrors.js');
 const LIM = core('Limits.js');
 const NTC = core('Notices.js');
+const SP = core('ScanPolicy.js');
 const NOTICE = require(path.join(OUT_COMMON_DIR, 'Notice.js'));
 
 let passed = 0;
@@ -4471,6 +4472,175 @@ test('性能冒烟：60,000 条记录索引与查询', () => {
   ok(res.total > 0);
   ok(loadMs < 8000, '构建耗时异常');
   ok(avgMs < 300, '查询耗时异常');
+});
+
+// ---------- 原地修改兜底扫描策略（core/ScanPolicy.ets，P1-5） ----------
+const DAY_MS = 24 * 3600 * 1000;
+const mkPolicyRoot = (lastFullScanAt, extra) => Object.assign(new M.IndexRoot(), {
+  id: 'r', name: '根', path: '/r', lastFullScanAt: lastFullScanAt
+}, extra || {});
+const mkPolicyEntry = (sigs, dirNames) => Object.assign(new M.DirCacheEntry(), {
+  path: '/r', mtime: 1000, sigs: sigs || [], names: [], dirNames: dirNames || []
+});
+const policySig = (name, mtime, size) => name + '\u0001' + mtime + '\u0001' + (size || 0);
+
+test('ScanPolicy：兜底常量（24 小时自动完整校验 / 7 天近期目录窗口）', () => {
+  eq(LIM.AUTO_FULL_INTERVAL_MS, DAY_MS);
+  eq(LIM.RECENT_DIR_WINDOW_MS, 7 * DAY_MS);
+  ok(LIM.RECENT_DIR_WINDOW_MS >= LIM.AUTO_FULL_INTERVAL_MS, '近期目录窗口不应短于自动完整校验间隔');
+  eq(typeof SP.shouldAutoFull, 'function');
+  eq(typeof SP.dirNeedsFullListing, 'function');
+  eq(typeof SP.sigMtimeMs, 'function');
+  eq(typeof SP.describeFullScanAge, 'function');
+});
+
+test('ScanPolicy.shouldAutoFull：间隔边界 / 缺失 / 时钟回拨 / 非法入参', () => {
+  const now = 100 * DAY_MS;
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - DAY_MS + 1), now), false, '未满 24 小时不升级');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - DAY_MS), now), true, '满 24 小时自动升级');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 3 * DAY_MS), now), true);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now), now), false, '刚校验过不升级');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now + 5), now), false, '时钟回拨不升级');
+  eq(SP.shouldAutoFull(mkPolicyRoot(0), now), false, '无完整校验记录由调用方按全量处理');
+  eq(SP.shouldAutoFull(mkPolicyRoot(-1), now), false);
+  eq(SP.shouldAutoFull(mkPolicyRoot(NaN), now), false);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - DAY_MS), 0), false);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - DAY_MS), NaN), false);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - DAY_MS), -5), false);
+  eq(SP.shouldAutoFull(null, now), false);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 500), now, 1000), false, '自定义间隔未满');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 1000), now, 1000), true, '自定义间隔刚好');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 5000), now, 1000), true);
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 5000), now, 0), false, '间隔非正不升级');
+  eq(SP.shouldAutoFull(mkPolicyRoot(now - 5000), now, -1), false);
+});
+
+test('ScanPolicy：签名解析 sigMtimeMs / sigName（含名称带分隔符与畸形输入）', () => {
+  eq(SP.sigMtimeMs('a.txt\u00011700000000000\u0001123'), 1700000000000);
+  eq(SP.sigName('a.txt\u00011700000000000\u0001123'), 'a.txt');
+  eq(SP.sigMtimeMs('we\u0001ird\u00011700000000000\u00019'), 1700000000000, 'mtime 取倒数第二段，名称含分隔符也正确');
+  eq(SP.sigName('we\u0001ird\u00011700000000000\u00019'), 'we', '名称取第一个分隔符之前');
+  eq(SP.sigMtimeMs(''), 0);
+  eq(SP.sigMtimeMs('abc'), 0);
+  eq(SP.sigMtimeMs('a\u0001123'), 0, '缺少一段');
+  eq(SP.sigMtimeMs('\u0001\u0001123'), 0, 'mtime 段为空');
+  eq(SP.sigMtimeMs('a\u0001xyz\u000112'), 0, '非数值');
+  eq(SP.sigMtimeMs('a\u0001-5\u000112'), 0, '负数');
+  eq(SP.sigMtimeMs('a\u00010\u000112'), 0, '0 视为无效');
+  eq(SP.sigMtimeMs('a\u0001Infinity\u000112'), 0);
+  eq(SP.sigMtimeMs('a\u000117\u0001'), 17, 'size 段为空不影响 mtime');
+  eq(SP.sigName(''), '');
+  eq(SP.sigName('\u0001abc'), '');
+  eq(SP.sigName('\u0001'), '');
+});
+
+test('ScanPolicy.dirNeedsFullListing：近期窗口边界与非法入参', () => {
+  const now = 100 * DAY_MS;
+  const w = LIM.RECENT_DIR_WINDOW_MS;
+  const sigAt = (mtime) => policySig('doc.txt', mtime, 10);
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - w)]), now), true, '窗口起点仍算近期');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - w - 1)]), now), false, '刚出窗口不重列');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now)]), now), true, '当前时刻修改');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now + 1)]), now), true, '未来时间（时钟偏差）保守视为近期');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 10 * DAY_MS), sigAt(now - 3 * DAY_MS)]), now), true, '混合列表存在近期项');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 10 * DAY_MS), sigAt(now - 30 * DAY_MS)]), now), false, '全部远期');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([]), now), false, '空签名');
+  eq(SP.dirNeedsFullListing(null, now), false, '空缓存');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 1)]), 0), false, 'nowMs 非法');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 1)]), NaN), false);
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 1)]), now, 0), false, 'windowMs 非正');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 1)]), now, -5), false);
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 500)]), now, 500), true, '自定义窗口边界');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([sigAt(now - 501)]), now, 500), false);
+});
+
+test('ScanPolicy.dirNeedsFullListing：只统计直接子文件，子目录近期修改不触发父目录重列', () => {
+  const now = 100 * DAY_MS;
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([policySig('sub', now - 1000, 0), policySig('old.txt', now - 30 * DAY_MS, 5)], ['sub']), now),
+    false, '子目录近期修改不计入');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([policySig('sub', now - 1000, 0), policySig('doc.txt', now - 2000, 5)], ['sub']), now),
+    true, '同一目录内存在近期文件');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([policySig('sub', now - 1000, 0)]), now), true, 'dirNames 为空时不跳过');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry(['broken', policySig('old.txt', now - 30 * DAY_MS, 5)]), now), false, '畸形签名被忽略');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([policySig('report.docx', now - 2 * DAY_MS, 100)]), now), true, '2 天前保存过的文件目录需重列');
+  eq(SP.dirNeedsFullListing(mkPolicyEntry([policySig('report.docx', now - 8 * DAY_MS, 100)]), now), false, '8 天未动的文件目录可跳过');
+});
+
+test('ScanPolicy.describeFullScanAge：无记录 / 刚刚 / 分钟 / 小时 / 天 / 未来时间', () => {
+  const now = 100 * DAY_MS;
+  eq(SP.latestFullScanAt([]), 0);
+  eq(SP.describeFullScanAge([], now), '尚未完整校验');
+  eq(SP.describeFullScanAge([mkPolicyRoot(0), mkPolicyRoot(0)], now), '尚未完整校验');
+  eq(SP.latestFullScanAt([mkPolicyRoot(NaN), mkPolicyRoot(-5), mkPolicyRoot(0)]), 0);
+  eq(SP.latestFullScanAt([mkPolicyRoot(1), mkPolicyRoot(9), mkPolicyRoot(5)]), 9);
+  eq(SP.describeFullScanAge([mkPolicyRoot(now - 3 * DAY_MS), mkPolicyRoot(now - 30 * 1000)], now), '上次完整校验：刚刚');
+  eq(SP.describeFullScanAge([mkPolicyRoot(now - 5 * 60 * 1000)], now), '上次完整校验：5 分钟前');
+  eq(SP.describeFullScanAge([mkPolicyRoot(now - 3 * 3600 * 1000)], now), '上次完整校验：3 小时前');
+  eq(SP.describeFullScanAge([mkPolicyRoot(now - 2 * DAY_MS)], now), '上次完整校验：2 天前');
+  eq(SP.describeFullScanAge([mkPolicyRoot(now + 60 * 1000)], now), '上次完整校验：刚刚', '未来时间按刚刚处理');
+});
+
+test('ScanPolicy：4,000 组随机输入对照独立参考模型', () => {
+  let seed = 20270102;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const now = 200 * DAY_MS;
+  const win = LIM.RECENT_DIR_WINDOW_MS;
+  const interval = LIM.AUTO_FULL_INTERVAL_MS;
+  const names = ['a', 'b', 'c', 'd'];
+  for (let i = 0; i < 4000; i++) {
+    const lastFull = Math.floor(rnd() * 300 * DAY_MS) - 20 * DAY_MS;
+    const root = mkPolicyRoot(lastFull);
+    const refFull = lastFull > 0 && now > lastFull && (now - lastFull) >= interval;
+    eq(SP.shouldAutoFull(root, now), refFull, 'autoFull 第 ' + i + ' 组');
+    const kinds = {};
+    for (const nm of names) {
+      kinds[nm] = rnd() < 0.4;
+    }
+    const n = Math.floor(rnd() * 7);
+    const sigs = [];
+    const dirs = [];
+    const seen = new Set();
+    let refRecent = false;
+    for (let j = 0; j < n; j++) {
+      const name = names[Math.floor(rnd() * names.length)];
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const isDir = kinds[name];
+      const mt = Math.floor(rnd() * 400 * DAY_MS) - 20 * DAY_MS;
+      if (isDir) dirs.push(name);
+      sigs.push(policySig(name, mt, isDir ? 0 : 10));
+      if (!isDir && mt > 0 && (mt > now || (now - mt) <= win)) refRecent = true;
+    }
+    eq(SP.dirNeedsFullListing(mkPolicyEntry(sigs, dirs), now), refRecent, 'dirRecent 第 ' + i + ' 组');
+  }
+});
+
+test('ScanPolicy：10×100,001 条目录签名判定与 100,000 次签名解析性能（约 < 500 ms）', () => {
+  const now = 300 * DAY_MS;
+  const sigs = [];
+  for (let i = 0; i < 100000; i++) {
+    sigs.push(policySig('file-' + i + '.txt', now - 30 * DAY_MS - i * 1000, 100));
+  }
+  sigs.push(policySig('recent.txt', now - 1000, 42));
+  const entry = mkPolicyEntry(sigs, []);
+  const t0 = Date.now();
+  let hit = 0;
+  for (let i = 0; i < 10; i++) {
+    if (SP.dirNeedsFullListing(entry, now)) hit++;
+  }
+  const ms = Date.now() - t0;
+  eq(hit, 10);
+  ok(ms < 500, '10 次 100,001 条签名判定耗时 ' + ms + ' ms 超阈值');
+  const t1 = Date.now();
+  let sum = 0;
+  for (let i = 0; i < 100000; i++) sum += SP.sigMtimeMs(sigs[i]);
+  const ms2 = Date.now() - t1;
+  ok(sum > 0);
+  ok(ms2 < 500, '100,000 次签名解析耗时 ' + ms2 + ' ms 超阈值');
+  console.log(`    · ScanPolicy：10×100,001 条目录签名判定 ${ms} ms，100,000 次签名解析 ${ms2} ms`);
 });
 
 // ---------- 输出 ----------

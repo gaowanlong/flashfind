@@ -13,6 +13,7 @@ import {
   scanIssueMessage
 } from '../core/FileErrors';
 import { ScanCancelToken } from '../core/ScanControl';
+import { dirNeedsFullListing } from '../core/ScanPolicy';
 
 const STAT_CHUNK: number = 32;
 const YIELD_INTERVAL_MS: number = 12;
@@ -112,6 +113,8 @@ class ScanState {
   fatalCode: IssueCode = IssueCode.IO_ERROR;
   fatalMessage: string = '';
   startedAt: number = 0;
+  /** 本轮扫描的时间基准（用于「近期修改过的目录强制重列」窗口判定，整轮保持不变） */
+  nowMs: number = 0;
   lastYieldAt: number = 0;
   lastProgressAt: number = 0;
   currentPath: string = '';
@@ -126,6 +129,7 @@ class ScanState {
     this.cancel = cancel;
     this.budget = new ScanBudget(maxRecords);
     this.startedAt = Date.now();
+    this.nowMs = this.startedAt;
     this.lastYieldAt = this.startedAt;
     this.lastProgressAt = 0;
   }
@@ -322,7 +326,12 @@ export class FileSystemScanner {
     }
 
     const cached: DirCacheEntry | undefined = state.oldCache.get(path);
-    const unchanged: boolean = !state.full && cached !== undefined && cached.mtime === dirMtime;
+    let unchanged: boolean = !state.full && cached !== undefined && cached.mtime === dirMtime;
+    if (unchanged && cached !== undefined && dirNeedsFullListing(cached, state.nowMs)) {
+      // 原地修改兜底：目录 mtime 未变，但旧缓存里有近期修改过的直接子文件（可能被外部应用原地改写），
+      // 强制重新列举该目录以刷新这些文件的最新 mtime / size
+      unchanged = false;
+    }
     if (unchanged && cached !== undefined) {
       state.dirsSkipped++;
       state.newCache.set(path, cached);
