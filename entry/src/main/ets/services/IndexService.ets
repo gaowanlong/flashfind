@@ -25,6 +25,7 @@ import {
   joinPath,
   makeFileRecord,
   nameOfPath,
+  pathTag,
   rootDisplayName,
   stableHash
 } from '../core/FileClassifier';
@@ -41,11 +42,13 @@ import {
 } from '../core/Limits';
 import {
   describeRenameFsError,
+  errorCodeOf,
   isNotFoundError,
   isPermissionDeniedError,
   messageForRenameError,
   renameExistsMessage
 } from '../core/FileErrors';
+import { logError, logWarn } from '../common/Log';
 import {
   ScanCancelDecision,
   ScanCancelToken,
@@ -249,6 +252,8 @@ export class IndexService {
       } catch (error) {
         // 结构校验通过后仍出现未预期异常（理论上不应发生）：按缓存损坏隔离坏文件，从空索引启动
         const err: Error = error as Error;
+        logError('init', 'applySnapshot failed: ' + (err.message !== undefined && err.message.length > 0 ?
+          err.message : 'unknown') + ' snapshot=' + pathTag(this.persistence.getPath()));
         this.resetLoadedState();
         this.persistence.quarantine();
         init.cacheCorrupted = true;
@@ -1207,6 +1212,8 @@ export class IndexService {
       fs.renameSync(oldPath, newPath);
     } catch (error) {
       if (isPermissionDeniedError(error as Object)) {
+        logWarn('rename', 'denied rootId=' + rec.rootId + ' code=' + errorCodeOf(error as Object).toString() +
+          ' old=' + pathTag(oldPath) + ' new=' + pathTag(newPath) + ' isDir=' + (rec.isDir ? '1' : '0'));
         if (rec.isDir) {
           result.message = '当前系统授权不支持在闪搜内重命名文件夹，请打开所在位置后在文件管理器中重命名（其中的文件可在此直接重命名）';
           return result;
@@ -1217,11 +1224,14 @@ export class IndexService {
         }
         copyOutcome = await this.renameFileByCopy(oldPath, newPath, hooks);
         if (!copyOutcome.ok) {
+          logWarn('rename', 'copy-fallback failed: ' + copyOutcome.message + ' new=' + pathTag(newPath));
           result.message = copyOutcome.message;
           return result;
         }
         result.usedCopyFallback = true;
       } else {
+        logWarn('rename', 'failed rootId=' + rec.rootId + ' code=' + errorCodeOf(error as Object).toString() +
+          ' old=' + pathTag(oldPath) + ' new=' + pathTag(newPath));
         result.message = messageForRenameError(error as Object, newName);
         return result;
       }
@@ -1240,6 +1250,8 @@ export class IndexService {
     } catch (error) {
       // 极端情况：文件已改名但索引更新异常，提示用户重建索引以恢复一致
       const err: BusinessError = error as BusinessError;
+      logError('rename', 'apply-index failed rootId=' + rec.rootId + ' new=' + pathTag(newPath) + ' message=' +
+        (err.message !== undefined ? err.message : 'unknown'));
       result.message = '已重命名文件，但更新索引失败' + (err.message ? '：' + err.message : '') +
         '，请按 F5 刷新索引';
       result.ok = true;
@@ -1744,6 +1756,9 @@ export class IndexService {
     this.saveInFlight = null;
     this.lastSaveOk = status.ok;
     this.lastSaveMessage = status.message;
+    if (!status.ok) {
+      logError('persist', 'save failed: ' + (status.message.length > 0 ? status.message : 'unknown'));
+    }
     const next: number = this.scheduler.complete(Date.now());
     if (next >= 0) {
       this.armSaveTimer(next);

@@ -4823,6 +4823,124 @@ test('SnapshotSchema：拒绝含 . / .. 段的记录、根目录与目录缓存�
   eq(d5.data.records.length, 2);
 });
 
+// ---------- 日志路径标识与诊断信息（core/FileClassifier.pathTag / core/Diagnostics.ets，P1-8） ----------
+const DG = core('Diagnostics.js');
+const mkDiagRoot = (id, name, status) => Object.assign(new M.IndexRoot(), { id, name, status });
+const mkDiagIssue = (over) => Object.assign(new M.IndexIssue('i', NOW, M.IssueCode.IO_ERROR, '/p', '消息', 'r1', ''), over || {});
+const mkDiagInput = (over) => Object.assign(new DG.DiagnosticsInput(), { version: '1.4.1', nowMs: NOW }, over || {});
+const diagLines = (input) => DG.buildDiagnostics(input).split('\n');
+
+test('FileClassifier.pathTag：稳定、短小、不泄露路径内容', () => {
+  eq(C.pathTag(''), '-');
+  const tag = C.pathTag('/storage/Documents/secret-report-2027.pdf');
+  ok(tag.length >= 1 && tag.length <= 8, '哈希标识长度应不超过 8');
+  eq(C.pathTag('/storage/Documents/secret-report-2027.pdf'), tag, '相同路径标识稳定');
+  ok(!tag.includes('secret') && !tag.includes('report') && !tag.includes('/'), '标识不含路径内容与斜杠');
+  ok(C.pathTag('/a/b/c') !== C.pathTag('/a/b/d'), '不同路径标识不同');
+});
+
+test('Diagnostics：空输入与最小输入输出完整且确定', () => {
+  const lines = diagLines(mkDiagInput({ version: '', nowMs: 0 }));
+  deepEq(lines, [
+    '闪搜 FlashFind 诊断信息',
+    '版本：v未知',
+    '生成时间：—',
+    '索引条目：0（文件 0 · 文件夹 0 · 三元组键 0）',
+    '索引位置：0 个（已就绪 0 · 需授权 0 · 不可访问 0 · 其他 0）',
+    '最近保存：正常',
+    '最近异常：共 0 条'
+  ]);
+  const stable = DG.buildDiagnostics(mkDiagInput({ version: ' 1.4.2 ' }));
+  eq(stable, DG.buildDiagnostics(mkDiagInput({ version: ' 1.4.2 ' })), '同输入结果确定');
+  ok(stable.includes('版本：v1.4.2\n'), '版本去除首尾空白');
+});
+
+test('Diagnostics：索引统计与四种根目录状态计数', () => {
+  const stats = new M.IndexStats();
+  stats.total = 1234; stats.files = 1000; stats.folders = 234; stats.trigrams = 5678;
+  const roots = [
+    mkDiagRoot('r1', '文档', M.RootStatus.READY),
+    mkDiagRoot('r2', '下载', M.RootStatus.READY),
+    mkDiagRoot('r3', '桌面', M.RootStatus.NEEDS_AUTH),
+    mkDiagRoot('r4', '旧盘', M.RootStatus.UNAVAILABLE),
+    mkDiagRoot('r5', '新位置', M.RootStatus.EMPTY)
+  ];
+  const lines = diagLines(mkDiagInput({ stats, roots }));
+  eq(lines[3], '索引条目：1,234（文件 1,000 · 文件夹 234 · 三元组键 5,678）');
+  eq(lines[4], '索引位置：5 个（已就绪 2 · 需授权 1 · 不可访问 1 · 其他 1）');
+});
+
+test('Diagnostics：保存失败（无消息 / 有消息 / 空白压缩与截断）', () => {
+  const noMsg = diagLines(mkDiagInput({ saveOk: false, saveMessage: '' }));
+  eq(noMsg[5], '最近保存：失败');
+  const withMsg = diagLines(mkDiagInput({ saveOk: false, saveMessage: '  磁盘空间\n不足  ' }));
+  eq(withMsg[5], '最近保存：失败（磁盘空间 不足）', '空白压缩并去除首尾空白');
+  const long = 'x'.repeat(200);
+  const clipped = diagLines(mkDiagInput({ saveOk: false, saveMessage: long }))[5];
+  eq(clipped, '最近保存：失败（' + 'x'.repeat(DG.DIAGNOSTICS_MAX_TEXT - 1) + '…）');
+});
+
+test('Diagnostics：最近异常最多显示 5 条（最新在前）、位置显示与空 detail', () => {
+  const roots = [mkDiagRoot('r1', '文档', M.RootStatus.READY)];
+  const issues = [];
+  for (let i = 0; i < 6; i++) {
+    issues.push(mkDiagIssue({
+      id: 'i' + i, time: NOW - (6 - i) * 60000, code: M.IssueCode.NOT_FOUND, message: '消息' + i,
+      rootId: 'gone', detail: 'D' + i
+    }));
+  }
+  issues[5] = mkDiagIssue({
+    id: 'i5', time: NOW, code: M.IssueCode.PERMISSION_DENIED, message: '「文档」需要重新授权', rootId: 'r1',
+    detail: 'No such file'
+  });
+  issues[4] = mkDiagIssue({ id: 'i4', time: NOW - 60000, code: M.IssueCode.CACHE_CORRUPTED, message: '全局异常', rootId: '', detail: '' });
+  issues[3] = mkDiagIssue({ id: 'i3', time: NOW - 120000, code: M.IssueCode.SCAN_LIMIT, message: '条目上限', rootId: 'gone', detail: '' });
+  const lines = diagLines(mkDiagInput({ roots, issues }));
+  eq(lines[6], '最近异常：共 6 条（列出最新 5 条）');
+  eq(lines.length, 7 + 5, '共 5 条明细');
+  eq(lines[7], '- [权限] ' + F.formatFullTime(NOW) + ' 「文档」：「文档」需要重新授权（No such file）');
+  eq(lines[8], '- [缓存损坏] ' + F.formatFullTime(NOW - 60000) + ' 全局：全局异常', '全局异常不带括号且无根名');
+  eq(lines[9], '- [扫描受限] ' + F.formatFullTime(NOW - 120000) + ' 已移除的位置：条目上限', '已移除的根目录回退文案');
+  ok(!DG.buildDiagnostics(mkDiagInput({ roots, issues })).includes('消息0'), '最旧的 i0 不显示');
+  // 恰好 5 条时不带「列出最新」后缀
+  const five = diagLines(mkDiagInput({ roots, issues: issues.slice(1) }));
+  eq(five[6], '最近异常：共 5 条');
+});
+
+test('Diagnostics：消息与详情压缩空白、超长截断（120 字符边界）', () => {
+  const exact = 'a'.repeat(DG.DIAGNOSTICS_MAX_TEXT);
+  const roots = [mkDiagRoot('r1', '文档', M.RootStatus.READY)];
+  const exactLine = diagLines(mkDiagInput({
+    roots, issues: [mkDiagIssue({ message: exact, detail: '', rootId: 'r1' })]
+  }))[7];
+  ok(exactLine.endsWith('：' + exact), '恰好 120 字符不截断');
+  const longMsg = 'b'.repeat(150) + '\n\t  tail';
+  const line = diagLines(mkDiagInput({
+    roots, issues: [mkDiagIssue({ message: longMsg, detail: 'd'.repeat(130), rootId: 'r1' })]
+  }))[7];
+  ok(line.endsWith('：' + 'b'.repeat(119) + '…（' + 'd'.repeat(119) + '…）'), '消息与详情分别截断到 119 + 省略号');
+  ok(!line.includes('\n') && !line.includes('\t'), '单行输出不含换行与制表符');
+});
+
+test('Diagnostics：纯函数不改入参；500 条异常 + 200 个位置生成性能（约 < 500 ms）', () => {
+  const roots = [];
+  for (let i = 0; i < 200; i++) roots.push(mkDiagRoot('r' + i, '位置' + i, i % 2 === 0 ? M.RootStatus.READY : M.RootStatus.NEEDS_AUTH));
+  const issues = [];
+  for (let i = 0; i < 500; i++) {
+    issues.push(mkDiagIssue({ id: 'i' + i, rootId: i % 7 === 0 ? '' : 'r' + (i % 200), message: '异常 ' + i, detail: '详情 ' + i }));
+  }
+  const input = mkDiagInput({ roots, issues });
+  const before = JSON.stringify({ r: roots, i: issues });
+  const t0 = Date.now();
+  let out = '';
+  for (let k = 0; k < 2000; k++) out = DG.buildDiagnostics(input);
+  const ms = Date.now() - t0;
+  eq(JSON.stringify({ r: roots, i: issues }), before, '不修改入参');
+  eq(out.split('\n').length, 7 + 5);
+  ok(ms < 500, '2,000 次生成耗时 ' + ms + ' ms 超阈值');
+  console.log(`    · Diagnostics：2,000 次诊断信息生成（200 位置 + 500 异常）${ms} ms`);
+});
+
 // ---------- 输出 ----------
 await Promise.all(pendingTests);
 const total = passed + failures.length;

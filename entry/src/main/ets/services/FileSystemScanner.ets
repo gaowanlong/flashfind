@@ -1,7 +1,8 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { DirCacheEntry, FileRecord, IndexIssue, IndexRoot, IssueCode, ScanPhase, ScanProgress } from '../core/Models';
 import { ExcludeMatcher } from '../core/ExcludeRules';
-import { isSafeEntryName, joinPath, makeFileRecord } from '../core/FileClassifier';
+import { isSafeEntryName, joinPath, makeFileRecord, pathTag } from '../core/FileClassifier';
+import { logWarn } from '../common/Log';
 import { ScanBudget } from '../core/ScanBudget';
 import { MAX_SCAN_DEPTH, MAX_SCAN_ISSUES, MAX_SCAN_RECORDS } from '../core/Limits';
 import {
@@ -311,6 +312,8 @@ export class FileSystemScanner {
         dirMtime = dirStat.mtime * 1000;
       } catch (error) {
         const code: IssueCode = issueCodeForError(error);
+        logWarn('scan', 'dir-unreadable rootId=' + state.root.id + ' code=' + code + ' depth=' + depth.toString() +
+          ' path=' + pathTag(path) + ' detail=' + errorMessageOf(error));
         if (depth === 0) {
           state.fatal = true;
           state.fatalCode = code;

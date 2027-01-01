@@ -42,6 +42,17 @@ function buildRegistry(): Map<string, FileKind> {
 }
 
 /** 去掉目录末尾斜杠，根目录保持 "/" */
+/**
+ * 路径的日志标识：稳定哈希前 8 位（空串返回 '-'）。
+ * 用于失败分支日志中标识「哪条路径」而不把完整路径 / 文件名写入系统日志。
+ */
+export function pathTag(path: string): string {
+  if (path.length === 0) {
+    return '-';
+  }
+  return stableHash(path).slice(0, 8);
+}
+
 export function normalizeDirPath(path: string): string {
   let p: string = path.replace(/\\/g, '/');
   while (p.length > 1 && p.endsWith('/')) {

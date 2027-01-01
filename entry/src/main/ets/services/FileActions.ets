@@ -4,6 +4,8 @@ import { fileIo } from '@kit.CoreFileKit';
 import { FileKind, FileRecord } from '../core/Models';
 import { PermissionService } from './PermissionService';
 import { errorMessageOf, fileMissingMessage, isPermissionDeniedError } from '../core/FileErrors';
+import { pathTag } from '../core/FileClassifier';
+import { logWarn } from '../common/Log';
 
 export class ActionResult {
   ok: boolean;
@@ -194,6 +196,7 @@ export class FileActions {
         return new ActionResult(true);
       } catch (error) {
         const detail: string = errorMessageOf(error as Object);
+        logWarn('file-op', 'reveal failed path=' + pathTag(targetDir) + ' detail=' + detail);
         return new ActionResult(false, '无法在文件管理器中定位：' + (detail.length > 0 ? detail : '未找到文件管理器'));
       }
     }

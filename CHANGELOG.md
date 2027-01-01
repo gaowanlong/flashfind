@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### 改进（可观测性 / 统一日志与「复制诊断信息」，P1-8）
+
+- **新增 `common/Log.ets`**：`LOG_DOMAIN = 0xF1A5`、`LOG_TAG = 'FlashFind'`、`logInfo / logWarn / logError`（`hilog` 包装，`%{public}s` 输出 `[场景] 细节`，自身异常全部吞掉不影响主流程）
+- **路径标识 `core/FileClassifier.pathTag(path)`**：稳定哈希前 8 位（空串返回 `-`），日志只记路径哈希标识、rootId、错误码与系统错误消息，不写完整路径与文件名
+- **失败分支日志埋点**：`IndexService`（init 应用快照异常、保存失败、重命名权限拒绝 / 复制回退失败 / 其他改名失败 / 索引更新异常）、`Persistence`（缓存不可读 / 解析损坏 / 同步写入失败）、`FileSystemScanner`（目录列举失败，含 depth 与 pathTag）、`PermissionService`（persistRead / activateRead 每次模式尝试失败）、`FileActions`（文件管理器定位回退失败）
+- **新增 `core/Diagnostics.ets`**（纯逻辑，可单测）：`DiagnosticsInput`、`buildDiagnostics(input)`、`DIAGNOSTICS_MAX_ISSUES = 5`、`DIAGNOSTICS_MAX_TEXT = 120`；输出多行文本：版本（空回退「未知」）、生成时间、索引条目 / 文件 / 文件夹 / 三元组键、索引位置状态计数（已就绪 / 需授权 / 不可访问 / 其他）、最近保存（正常 / 失败（消息））、最新最多 5 条异常（`[标签] 时间 根目录名|已移除的位置|全局：消息（详情）`，空白压缩为单行、超长截断为 119 字符 + 省略号）
+- **设置抽屉「索引信息」**：新增 `Chip` 按钮样式（`复制诊断信息`、`完整校验全部位置`，扫描中禁用后者）；`SettingsPanel.onCopyDiagnostics` → 页面 `copyDiagnostics()` 生成文本并经 `FileActions.copyText` 写入剪贴板并 toast「已复制诊断信息，可直接粘贴到反馈中」
+- 测试：`scripts/run-core-tests.mjs` 新增 7 个用例（用例总数 174 → 181）：`pathTag` 稳定性与不泄露内容、空输入/最小输入行结构、统计千分位与四种根状态计数、保存失败消息压缩截断、最近异常最多 5 条与位置回退文案、120 字符边界、纯函数不改入参 + 2,000 次生成性能（实测约 17 ms，阈值 500 ms）
+- API 26 release 构建通过
+
 ### 修复与加固（隐私 / 安全 / 可维护性：隔离文件清理、路径段校验与未用接口清理，P1-9 + P2-1）
 
 - **新增 `core/SnapshotRetention.ets`**（纯逻辑，可单测）：`QUARANTINE_PREFIX`、`QuarantineFile(name, mtimeMs)`、`isQuarantineName(name)`（前缀 `flashfind-index.json.corrupt-` 且后缀非空）、`pickQuarantineToDelete(files, keep = 1)`（只考虑隔离文件、按 mtime 从旧到新、NaN 视为最旧、同时间按名称升序、保留最新 keep 份、keep ≤ 0 按 1 处理、不改入参）

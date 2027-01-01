@@ -86,7 +86,8 @@ FlashFind/
             ├── common/
             │   ├── Theme.ets           # 视觉语义常量（C_* → app.color.* 资源）、文件类型徽标配色、搜索框 id
             │   ├── AppInfo.ets         # 应用名、版本兜底、作者、版权与 MIT 许可全文（应用内「关于」与 LICENSE 同步）
-            │   └── Notice.ets          # 顶部横幅数据模型 Notice / NoticeTone / NoticeAction
+            │   ├── Notice.ets          # 顶部横幅数据模型 Notice / NoticeTone / NoticeAction
+            │   └── Log.ets             # 统一轻量日志（固定 domain/tag 的 hilog 包装，只记场景/错误码/rootId/路径哈希，不记完整路径）
             ├── core/                   # 纯逻辑（可在 Node 中单测，不依赖 ArkUI / 系统 Kit）
             │   ├── Models.ets          # 枚举、FileRecord、查询/结果/扫描/异常等全部数据结构
             │   ├── FileClassifier.ets  # 扩展名分类、路径规范化、记录构造、显示名推导
@@ -106,6 +107,9 @@ FlashFind/
             │   ├── Limits.ets          # 统一可调阈值：检索默认上限、异常存储/单次扫描上限、扫描深度与条目上限、批大小、日志保留期
             │   ├── FileErrors.ets      # 文件系统错误码映射与文案：权限/不存在判定、IssueCode 分类、重命名/扫描/文件操作提示、异常标签与级别
             │   ├── Notices.ets         # 顶部横幅派生纯函数：由根目录/异常/保存状态/附加通知/已关闭 id 生成 Notice 列表，按固定顺序分组与去重
+            │   ├── ScanPolicy.ets      # 原地修改兜底扫描策略：超期自动完整校验、活跃目录强制重列判定、上次完整校验年龄文案
+            │   ├── SnapshotRetention.ets # 损坏隔离文件留存清理：隔离前缀识别与保留最新 keep 份的删除列表选择
+            │   ├── Diagnostics.ets     # 诊断信息纯函数：版本、统计、位置状态、保存状态与最近异常汇总（供「复制诊断信息」）
             │   ├── Highlights.ets      # 高亮区间定位、合并与分段
             │   ├── Formatters.ets      # 大小、数量、时间、友好路径（~）、扫描耗时、徽标文字
             │   └── SearchIndex.ets     # 内存倒排索引：三元组、过滤、评分、排序、增量变更与压缩
@@ -170,7 +174,7 @@ FlashFind/
 ```
 
 `core/` 不导入任何系统 Kit，因此 `scripts/run-core-tests.mjs` 可以直接用 DevEco 自带的 TypeScript
-把 `.ets` 转成 CommonJS 在 Node 中运行（174 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
+把 `.ets` 转成 CommonJS 在 Node 中运行（181 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径）、日志路径标识与诊断信息（pathTag 稳定且不含路径内容 / 空输入行结构 / 统计与四种根状态计数 / 保存失败消息压缩与截断 / 最近异常仅列最新 5 条与位置回退文案 / 120 字符边界 / 纯函数不改入参 / 2,000 次生成性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
 
 ---
 
@@ -179,7 +183,7 @@ FlashFind/
 | 模块 | 职责 | 关键点 |
 | --- | --- | --- |
 | `core/Models.ets` | 所有跨层数据契约 | 枚举与类全部显式声明类型，兼容 ArkTS 严格模式 |
-| `core/FileClassifier.ets` | 扩展名 → `FileKind`；`normalizeDirPath` / `dirOfPath` / `nameOfPath` / `joinPath` / `makeFileRecord`；`hasRelativeSegment(path)`（检测 `.` / `..` 段）；`collapsePathSegments(path)`（折叠 `.` / `..` 段、根以上 `..` 丢弃）；顶层目录友好名（Desktop→桌面、Documents→文档、Downloads→下载） | 不跟随符号链接；末尾点 / 隐藏文件扩展名处理 |
+| `core/FileClassifier.ets` | 扩展名 → `FileKind`；`normalizeDirPath` / `dirOfPath` / `nameOfPath` / `joinPath` / `makeFileRecord`；`hasRelativeSegment(path)`（检测 `.` / `..` 段）；`collapsePathSegments(path)`（折叠 `.` / `..` 段、根以上 `..` 丢弃）；`pathTag(path)`（日志用路径哈希前 8 位）；顶层目录友好名（Desktop→桌面、Documents→文档、Downloads→下载） | 不跟随符号链接；末尾点 / 隐藏文件扩展名处理 |
 | `core/ExcludeRules.ets` | 规则规范化（trim、去尾部 `/`、反斜杠转 `/`）与 `ExcludeMatcher` | 名称类规则匹配任意层级同名目录；含 `/` 且非绝对路径按路径片段匹配；`isRecordExcluded` 从记录父目录逐级向上检查所有祖先 |
 | `core/QueryParser.ets` | 词法（空白分词：半角/全角空格、Tab、不换行空格；引号保留空格、未闭合引号回退）、按前缀解析为 `QueryTerm[]`、非法值写入 `ParsedQuery.errors` | 词与子句间 AND（顺序无关）；单个子句逗号列表 OR；支持中英文类型别名、`size:>100mb`/`1mb..100mb`/`10mb-100mb`、`date:today\|7d\|30d\|year\|YYYY-MM-DD` |
 | `core/SearchIndex.ets` | 路径↔整数 id；记录表 + 墓碑删除；文件名小写三元组倒排表；查询候选选择、过滤、评分、排序、截断 | 仅文件名模式且正向文本词长度 ≥ 3 时走三元组：每个词对其全部三元组 posting 求交，再对多个词的交集求交，任一必需词无 posting 直接空结果；结果用 `TopKCollector` 有界收集（`total` 仍为精确值，`hits` 为前 `limit` 项）；`searchCooperative` 每 `chunkSize` 个候选让出事件循环并检查取消，需与 `search` 结果完全一致；`beginBulk/addRecordsBatch/endBulk` 支持分批应用且批量期间抑制同步 compact；`compactCooperative` 分批重建结构（让出期间结构被修改则放弃）；检索/批量/重建期间不执行同步 `compact`（避免重排 id 影响在途候选） |
@@ -198,6 +202,7 @@ FlashFind/
 | `core/RenameRules.ets` | `MAX_NAME_UTF8_BYTES = 255`、`utf8ByteLength`（手写代理对计数，不依赖 TextEncoder）、`validateNewName`（空/空白/首尾空白/未变化/`.`、`..`/含 `/` 或 `\`/控制字符/超长）、`renameSelectionEnd`（文件不选扩展名、文件夹与隐藏文件全选） | 纯逻辑，供对话框校验与选中范围使用，可在 Node 单测 |
 | `core/SnapshotSchema.ets` | `SNAPSHOT_VERSION`；`decodeSnapshotText` / `sanitizeSnapshot` 对快照做两级校验：顶层非法（无法解析 / 版本不符 / 核心数组缺失）整份判损坏，单条非法或重复逐条剔除并计数（`dropped*` / `droppedTotal()`） | 记录只信任 `path / isDir / size / mtime / rootId`，其余派生字段由 `makeFileRecord` 重建；根目录丢弃时连带剔除其记录、目录快照与异常；重复路径保留最后一条；路径含 `.` / `..` 段一律丢弃（纵深防御，避免改写后的路径带入 URI 拼接） |
 | `core/SnapshotRetention.ets` | `QUARANTINE_PREFIX`、`QuarantineFile(name, mtimeMs)`、`isQuarantineName(name)`、`pickQuarantineToDelete(files, keep = 1)` | 启动加载后清理 `flashfind-index.json.corrupt-*` 隔离文件，仅保留最新 keep 份（非隔离文件永不入选；按 mtime 从旧到新删除，NaN 视为最旧，同时间按名称升序；不改入参） |
+| `core/Diagnostics.ets` | `DiagnosticsInput`（version / nowMs / stats / roots / issues / saveOk / saveMessage）、`buildDiagnostics(input)`、`DIAGNOSTICS_MAX_ISSUES = 5`、`DIAGNOSTICS_MAX_TEXT = 120` | 生成多行纯文本诊断信息：版本、生成时间、索引条目、位置状态计数、最近保存与最新 5 条异常（含异常标签、时间、根目录名 / 已移除的位置 / 全局、消息与详情截断为单行）；纯函数、不改入参；`common/Log.ets` 提供 `logInfo/logWarn/logError`（固定 domain `0xF1A5` / tag `FlashFind`，只记场景、错误码、rootId 与 `pathTag` 路径哈希），在 rename / scan / persist / permission / file-op 失败分支埋点 |
 | `core/ChunkWrite.ets` | `WRITE_CHUNK_BYTES = 1 MiB`；`writeAllChunks(totalBytes, writeChunk)` 反复调用写入回调直到全部写完，逐次校验返回值：短写（`0 < n < length`）推进偏移继续写，返回 `0/负数/非整数/NaN/越界` 或回调抛异常均判失败并回报已写字节数 | 纯逻辑：回调由调用方提供（ArkTS 里是 `fs.writeSync`，Node 单测里是模拟 sink），32 MiB / 1 MiB 块与 4 KiB 短写均有用例 |
 | `core/SaveScheduler.ets` | `SAVE_DEBOUNCE_MS = 400`、`SAVE_MAX_WAIT_MS = 3000`；`request(now, immediate)` 返回下次保存延迟、`take(now, force)` 取走并进入在途、`complete(now)` 返回后续延迟、`nextDelay(now)` 查询剩余延迟 | 合并去抖 + 最长等待上限 + 同一时刻仅一次保存在途 + `immediate/force` 供重命名、扫描收尾与退出前立即冲洗 |
 | `core/RenameJournal.ets` | `RenamePhase`（`copying` / `deleting_old`）、`decodeRenameJournal` / `encodeRenameJournal`（容忍损坏、逐条校验、同 `oldPath` 保留最后一条、`newPath` 冲突丢弃后来者、上限 32 条）、`decideRenameRecovery(entry, oldExists, newExists, newSize)` 纯函数判定、`nextCopyChunk` / `copyPercent` | 所有删除只在能确认副本由本次操作创建时进行；无法判定（如原文件与副本并存但大小不一致）一律保留现状交由重扫描核对；`upsert / remove / setRenamePhase` 均为不可变操作 |
@@ -586,11 +591,12 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 /Applications/DevEco-Studio.app/Contents/tools/node/bin/node scripts/run-core-tests.mjs
 ```
 
-- 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 与 `common/Notice.ets` 按相对目录结构转译到 `.core-build/core`、`.core-build/common` 后执行。
-- 当前结果：**174/174 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选等性能用例输出。
+- 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 与 `common/*.ets` 按相对目录结构转译到 `.core-build/core`、`.core-build/common` 后执行。
+- 当前结果：**181/181 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选、2,000 次诊断信息生成等性能用例输出。
 - 顶部横幅与扫描文案专项（14 例）：空输入与根目录查找、保存失败、重新授权与持久化去重、不可访问根目录、全局异常上限与回退、其余异常聚合、`dismissedIds` 过滤、纯函数无副作用、20,000 组随机输入对照独立参考模型、50,000 条异常派生性能（实测 < 10 ms，阈值 500 ms）、`describeScanStatus` 取消/写入/枚举/规模阈值/千分位/负数边界与 100,000 次调用性能（实测 < 20 ms，阈值 500 ms）。
 - 原地修改兜底专项（8 例）：兜底常量与 Limits 一致、`shouldAutoFull` 24 小时间隔边界 / 缺失 / 时钟回拨 / 非法入参、签名解析（名称含分隔符与畸形签名）、`dirNeedsFullListing` 7 天窗口边界与非法入参、子目录近期修改不触发父目录重列、`describeFullScanAge` 全分支、4,000 组随机输入对照独立参考模型、10×100,001 条签名判定与 100,000 次解析性能（实测约 90 ms / 10 ms，阈值 500 ms）。
 - 隔离文件清理与路径安全专项（7 例）：隔离前缀识别（空后缀 / 快照本体 / 临时文件 / 非隔离文件均不匹配）、保留最新 keep 份并兼容 keep ≤ 0、NaN mtime 视为最旧与同时间名称升序、非隔离文件永不入选、入参不被修改、3,000 组随机列表对照独立参考模型、100,000 个文件名筛选性能（实测 1 ms，阈值 500 ms）、`collapsePathSegments` 绝对/相对/根以上/反斜杠/`...` 边界、`hasRelativeSegment` 不误伤隐藏文件与含点文件名、快照拒绝含 `.` / `..` 段的记录 / 根目录 / 目录缓存且不影响合法快照。
+- 日志路径标识与诊断信息专项（7 例）：`pathTag` 稳定、长度 ≤ 8、不含路径内容；空输入与最小输入输出行结构；索引统计千分位与四种根目录状态计数；保存失败无消息 / 有消息 / 空白压缩与截断；最近异常最多 5 条（最新在前）、根名 / 已移除的位置 / 全局回退文案、空 detail 不追加括号；消息与详情 120 字符边界与单行压缩；纯函数不改入参、2,000 次生成性能（实测约 17 ms，阈值 500 ms）。
 
 ### 9.3 真机验证清单（建议）
 
@@ -607,6 +613,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 服务层互斥守卫：批量刷新多个索引位置期间（F5），尝试重命名、移除索引位置、增删排除规则、清除异常均应提示正在更新索引/正在执行其他修改操作且索引状态不变；刷新结束后（含多个根目录之间）这些操作恢复正常；界面状态在根目录之间不闪烁为「空闲」。
 - 停止扫描：对包含大量文件的索引位置触发首次全量扫描（或 Shift+F5），扫描过程中摘要栏右侧显示「停止」按钮，条目达到规模提示阈值后文案追加「（条目较多，可随时停止）」；点击后按钮变为「正在停止…」、状态变为「正在停止更新索引…」，随后 toast「已停止更新：…」并回到空闲；被中止的位置文件数 / 最近更新保持原值（仍为「尚未扫描」或上次结果），已索引的内容保持可搜索，重启后快照与停止前一致。多个位置批量扫描时在第二个位置停止：提示「已完成 1 个位置，「X」保持更新前的内容」，后续位置未开始。若在写入进度（「写入 x / y 项」）阶段点击停止，当前位置完整写入后停止，后续位置不再开始。
 - 最近耗时：在索引设置抽屉中每个已扫描位置的卡片显示「· 耗时 xxx ms / x.x s」，尚未扫描的位置不显示耗时。
+- 诊断信息：索引设置 →「索引信息」底部点击「复制诊断信息」，粘贴后应包含版本、生成时间、索引条目与三元组键、索引位置状态计数、最近保存状态与最新最多 5 条异常；`hdc shell hilog | grep FlashFind` 过滤可看到 `[scan]` / `[persist]` / `[rename]` / `[permission]` 场景日志，且其中不出现完整文件路径或文件名（只有 8 位路径哈希标识）。
 - 错误码映射与提示：把一个已索引目录改名/删除后刷新（或让根目录指向不存在的路径），应看到横幅与异常列表显示「索引位置「…」不存在或已被移动」、标签为「路径不存在」；重新授权/改回路径后恢复。重命名时输入同目录已存在的名称，应提示「同一目录下已存在名为「xxx」的项目」；将磁盘文件删除后（不刷新索引）执行「复制文件」，应提示「文件已不存在，请按 F5 更新索引后重试」。
 - 统一默认上限：索引条目超过 300 项时列表只渲染前 300 行，摘要栏显示「仅显示 300 项 · 缩小范围可看到更多」，搜索结果计数（total）仍为精确值。
 - 删除已有根目录或拔除存储介质后启动：验证「不可访问」提示与旧索引仍可搜索。

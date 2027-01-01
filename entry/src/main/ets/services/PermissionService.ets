@@ -2,7 +2,8 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileShare, fileUri, picker } from '@kit.CoreFileKit';
 import { uri } from '@kit.ArkTS';
-import { collapsePathSegments, normalizeDirPath } from '../core/FileClassifier';
+import { collapsePathSegments, normalizeDirPath, pathTag } from '../core/FileClassifier';
+import { logWarn } from '../common/Log';
 
 export class PermissionOutcome {
   ok: boolean;
@@ -131,6 +132,8 @@ export class PermissionService {
       } catch (error) {
         const err: BusinessError = error as BusinessError;
         lastMessage = err.message ? err.message : '持久化授权失败';
+        logWarn('permission', 'persistRead failed uri=' + pathTag(uriText) + ' mode=' + mode.toString() +
+          ' message=' + lastMessage);
       }
     }
     return new PermissionOutcome(false, lastMessage, false);
@@ -155,6 +158,8 @@ export class PermissionService {
       } catch (error) {
         const err: BusinessError = error as BusinessError;
         lastMessage = err.message ? err.message : '持久化授权已失效';
+        logWarn('permission', 'activateRead failed uri=' + pathTag(uriText) + ' mode=' + mode.toString() +
+          ' message=' + lastMessage);
       }
     }
     return new PermissionOutcome(false, lastMessage, false);

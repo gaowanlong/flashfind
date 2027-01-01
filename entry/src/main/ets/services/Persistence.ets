@@ -11,6 +11,7 @@ import {
   decodeSnapshotText
 } from '../core/SnapshotSchema';
 import { QUARANTINE_PREFIX, QuarantineFile, pickQuarantineToDelete } from '../core/SnapshotRetention';
+import { logError, logWarn } from '../common/Log';
 import { writeSnapshotTask } from './SnapshotWriter';
 
 export class PersistedSnapshot {
@@ -89,6 +90,7 @@ export class IndexPersistence {
       result.ok = false;
       result.corrupted = true;
       result.message = err.message ? err.message : '索引缓存无法读取';
+      logWarn('persist', 'load unreadable: ' + result.message);
       this.quarantine();
       return result;
     }
@@ -97,6 +99,7 @@ export class IndexPersistence {
       result.ok = false;
       result.corrupted = true;
       result.message = decoded.message.length > 0 ? decoded.message : '索引缓存无法解析';
+      logWarn('persist', 'load corrupt: ' + result.message);
       this.quarantine();
       return result;
     }
@@ -260,6 +263,7 @@ export class IndexPersistence {
       status.ok = false;
       status.message = (err !== undefined && err !== null && err.message !== undefined && err.message.length > 0) ?
         err.message : '写入索引缓存失败';
+      logError('persist', 'sync save failed: ' + status.message);
       return status;
     }
   }

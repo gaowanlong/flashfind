@@ -29,6 +29,8 @@ import {
   routeKey
 } from '../core/KeyRouting';
 import { describeScanStatus } from '../core/ScanControl';
+import { buildDiagnostics, DiagnosticsInput } from '../core/Diagnostics';
+import { APP_VERSION_FALLBACK } from '../common/AppInfo';
 import { Notice, NoticeAction, NoticeTone } from '../common/Notice';
 import { deriveNotices, NoticeInput } from '../core/Notices';
 import {
@@ -786,6 +788,22 @@ struct Index {
     }
   }
 
+  /** 生成诊断信息并复制到剪切板：只含版本、统计、根目录状态与最近异常，不含完整路径 */
+  private copyDiagnostics(): void {
+    const input: DiagnosticsInput = new DiagnosticsInput();
+    input.version = APP_VERSION_FALLBACK;
+    input.nowMs = Date.now();
+    input.stats = this.stats;
+    input.roots = this.roots;
+    input.issues = this.issues;
+    input.saveOk = this.saveOk;
+    input.saveMessage = this.saveMessage;
+    const text: string = buildDiagnostics(input);
+    FileActions.copyText(text).then((res: ActionResult) => {
+      this.toast(res.ok ? '已复制诊断信息，可直接粘贴到反馈中' : res.message);
+    });
+  }
+
   private stopScan(): void {
     const ctrl: IndexController | null = this.controller;
     if (ctrl !== null) {
@@ -1247,6 +1265,9 @@ struct Index {
           },
           onFullRefresh: () => {
             this.refreshAll(true);
+          },
+          onCopyDiagnostics: () => {
+            this.copyDiagnostics();
           }
         })
       }

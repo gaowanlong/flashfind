@@ -70,6 +70,24 @@ export struct SettingsPanel {
   };
   onFullRefresh: () => void = () => {
   };
+  onCopyDiagnostics: () => void = () => {
+  };
+
+  @Builder
+  Chip(label: string, disabled: boolean, action: () => void) {
+    Text(label)
+      .fontSize(11.5)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(disabled ? C_TEXT_4 : C_ACCENT)
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .backgroundColor(disabled ? C_FILL_1 : C_ACCENT_SOFT)
+      .borderRadius(8)
+      .onClick(() => {
+        if (!disabled) {
+          action();
+        }
+      })
+  }
 
   private phaseLabel(phase: ScanPhase): string {
     if (phase === ScanPhase.ENUMERATING) {
@@ -280,23 +298,24 @@ export struct SettingsPanel {
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-              if (this.roots.length > 0) {
-                Text('完整校验全部位置')
-                  .fontSize(11.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.scanning ? C_TEXT_4 : C_ACCENT)
-                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                  .backgroundColor(this.scanning ? C_FILL_1 : C_ACCENT_SOFT)
-                  .borderRadius(8)
-                  .onClick(() => {
-                    if (!this.scanning) {
-                      this.onFullRefresh();
-                    }
-                  })
-              }
             }
             .width('100%')
             .margin({ top: 10 })
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+              this.Chip('复制诊断信息', false, () => {
+                this.onCopyDiagnostics();
+              })
+              Blank()
+              if (this.roots.length > 0) {
+                this.Chip('完整校验全部位置', this.scanning, () => {
+                  this.onFullRefresh();
+                })
+              }
+            }
+            .width('100%')
+            .margin({ top: 8 })
             .alignItems(VerticalAlign.Center)
 
             Text('增量扫描只重新读取目录修改时间变化的文件夹；距上次完整校验超过 24 小时会自动升级为完整校验，最近 7 天内修改过的文件所在目录也会强制重新列举。仍可点「完整校验全部位置」或按 Shift + F5 立即完整校验。')
