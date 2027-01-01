@@ -7,6 +7,7 @@ import {
   RootStatus
 } from './Models';
 import {
+  hasRelativeSegment,
   isSafeEntryName,
   makeFileRecord,
   nameOfPath,
@@ -179,6 +180,10 @@ function cleanAbsolutePath(rawPath: string): string {
   }
   const clean: string = normalizeDirPath(rawPath);
   if (clean.includes('//')) {
+    return '';
+  }
+  // 拒绝 `.` / `..` 段：快照是唯一的外部输入面，被改写后不得把遍历段带入路径 / URI 拼接
+  if (hasRelativeSegment(clean)) {
     return '';
   }
   return clean;

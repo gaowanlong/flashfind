@@ -50,6 +50,49 @@ export function normalizeDirPath(path: string): string {
   return p;
 }
 
+/** 路径中是否含相对段（`.` 或 `..`）：用于拒绝快照 / 异常数据中的遍历段 */
+export function hasRelativeSegment(path: string): boolean {
+  const parts: string[] = path.replace(/\\/g, '/').split('/');
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] === '..' || parts[i] === '.') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 折叠路径中的 `.` 与 `..` 段（纯字符串运算，不访问文件系统）：
+ * `/a/b/../c` → `/a/c`；根以上的 `..` 被丢弃（不会逃出根）；保留绝对/相对性质与原有大小写。
+ * 用于把可能被篡改的索引 / 异常路径在拼接 URI 前归一化为安全路径。
+ */
+export function collapsePathSegments(path: string): string {
+  const replaced: string = path.replace(/\\/g, '/');
+  const absolute: boolean = replaced.startsWith('/');
+  const parts: string[] = replaced.split('/');
+  const stack: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const seg: string = parts[i];
+    if (seg.length === 0 || seg === '.') {
+      continue;
+    }
+    if (seg === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') {
+        stack.pop();
+      } else if (!absolute) {
+        stack.push('..');
+      }
+      continue;
+    }
+    stack.push(seg);
+  }
+  const joined: string = stack.join('/');
+  if (absolute) {
+    return '/' + joined;
+  }
+  return joined.length > 0 ? joined : '.';
+}
+
 export function dirOfPath(path: string): string {
   const normalized: string = normalizeDirPath(path);
   const idx: number = normalized.lastIndexOf('/');

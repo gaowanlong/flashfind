@@ -4643,6 +4643,186 @@ test('ScanPolicy：10×100,001 条目录签名判定与 100,000 次签名解析�
   console.log(`    · ScanPolicy：10×100,001 条目录签名判定 ${ms} ms，100,000 次签名解析 ${ms2} ms`);
 });
 
+// ---------- 隐私残留清理与路径安全（core/SnapshotRetention.ets / FileClassifier，P1-9 + P2-1） ----------
+const SR = core('SnapshotRetention.js');
+const qFile = (name, mtimeMs) => new SR.QuarantineFile(name, mtimeMs);
+
+test('SnapshotRetention：隔离文件名前缀识别（只认 corrupt 前缀且后缀非空）', () => {
+  eq(SR.QUARANTINE_PREFIX, 'flashfind-index.json.corrupt-');
+  eq(SR.isQuarantineName('flashfind-index.json.corrupt-1700000000000'), true);
+  eq(SR.isQuarantineName('flashfind-index.json.corrupt-abc'), true);
+  eq(SR.isQuarantineName('flashfind-index.json.corrupt-1.bak'), true, '前缀匹配即可');
+  eq(SR.isQuarantineName('flashfind-index.json.corrupt-'), false, '前缀后无内容不算隔离文件');
+  eq(SR.isQuarantineName('flashfind-index.json'), false);
+  eq(SR.isQuarantineName('flashfind-index.json.tmp-abc-1'), false);
+  eq(SR.isQuarantineName('flashfind-index.json.tmp-abc-1.corrupt-2'), false);
+  eq(SR.isQuarantineName('other.json.corrupt-123'), false);
+  eq(SR.isQuarantineName(''), false);
+});
+
+test('SnapshotRetention：保留最新 keep 份，非隔离文件与快照本体永不进入删除列表', () => {
+  eq(SR.pickQuarantineToDelete([], 1).length, 0);
+  const one = [qFile('flashfind-index.json.corrupt-1', 100)];
+  eq(SR.pickQuarantineToDelete(one, 1).length, 0, '仅 1 份时保留');
+  const three = [
+    qFile('flashfind-index.json.corrupt-a', 100),
+    qFile('flashfind-index.json.corrupt-b', 300),
+    qFile('flashfind-index.json.corrupt-c', 200)
+  ];
+  deepEq(SR.pickQuarantineToDelete(three, 1), ['flashfind-index.json.corrupt-a', 'flashfind-index.json.corrupt-c'],
+    '按 mtime 从旧到新删除，保留最新 1 份');
+  deepEq(SR.pickQuarantineToDelete(three, 2), ['flashfind-index.json.corrupt-a']);
+  deepEq(SR.pickQuarantineToDelete(three, 0), ['flashfind-index.json.corrupt-a', 'flashfind-index.json.corrupt-c'],
+    'keep <= 0 按保留 1 份处理');
+  deepEq(SR.pickQuarantineToDelete(three, -3), ['flashfind-index.json.corrupt-a', 'flashfind-index.json.corrupt-c']);
+  deepEq(SR.pickQuarantineToDelete(three, 5), []);
+  // 同 mtime 按名称升序兜底；NaN mtime 视为最旧；非隔离文件即使最旧也不参与
+  const mixed = [
+    qFile('flashfind-index.json', 1),
+    qFile('flashfind-index.json.tmp-1-1', 2),
+    qFile('notes.txt', 3),
+    qFile('flashfind-index.json.corrupt-x', 500),
+    qFile('flashfind-index.json.corrupt-b', 500),
+    qFile('flashfind-index.json.corrupt-a', 500),
+    qFile('flashfind-index.json.corrupt-0', NaN)
+  ];
+  deepEq(SR.pickQuarantineToDelete(mixed, 2),
+    ['flashfind-index.json.corrupt-0', 'flashfind-index.json.corrupt-a'],
+    'NaN 最旧、同 mtime 名称升序，保留最新 2 份（corrupt-b / corrupt-x）');
+  // 入参不被修改（顺序与内容不变）
+  const before = JSON.stringify(three.map((f) => [f.name, f.mtimeMs]));
+  SR.pickQuarantineToDelete(three, 1);
+  eq(JSON.stringify(three.map((f) => [f.name, f.mtimeMs])), before, '不修改入参数组');
+});
+
+test('SnapshotRetention：3,000 组随机文件列表对照独立参考模型', () => {
+  let seed = 20270103;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const namePool = ['flashfind-index.json', 'flashfind-index.json.tmp-a-1', 'notes.txt', 'flashfind-index.json.corrupt-'];
+  for (let i = 0; i < 3000; i++) {
+    const n = Math.floor(rnd() * 10);
+    const files = [];
+    for (let j = 0; j < n; j++) {
+      let name;
+      const kind = rnd();
+      if (kind < 0.6) {
+        name = 'flashfind-index.json.corrupt-' + Math.floor(rnd() * 6).toString();
+      } else if (kind < 0.8) {
+        name = 'flashfind-index.json.corrupt-'; // 后缀为空：非隔离
+      } else {
+        name = namePool[Math.floor(rnd() * namePool.length)];
+      }
+      let mt = Math.floor(rnd() * 5) * 100;
+      if (rnd() < 0.05) mt = NaN;
+      files.push(new SR.QuarantineFile(name, mt));
+    }
+    const keep = Math.floor(rnd() * 5) - 1;
+    // 独立参考实现
+    const iso = files.filter((f) => f.name.length > SR.QUARANTINE_PREFIX.length && f.name.startsWith(SR.QUARANTINE_PREFIX));
+    const sorted = iso.slice().sort((a, b) => {
+      const am = Number.isFinite(a.mtimeMs) ? a.mtimeMs : 0;
+      const bm = Number.isFinite(b.mtimeMs) ? b.mtimeMs : 0;
+      if (am !== bm) return am - bm;
+      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+    });
+    const keepCount = keep > 0 ? keep : 1;
+    const ref = sorted.slice(0, Math.max(0, sorted.length - keepCount)).map((f) => f.name);
+    deepEq(SR.pickQuarantineToDelete(files, keep), ref, '第 ' + i + ' 组 keep=' + keep);
+  }
+});
+
+test('SnapshotRetention：100,000 个文件名中仅清理 99 个旧隔离文件（约 < 500 ms）', () => {
+  const files = [];
+  for (let i = 0; i < 99900; i++) {
+    files.push(qFile('user-file-' + i + '.txt', i));
+  }
+  for (let i = 0; i < 100; i++) {
+    files.push(qFile('flashfind-index.json.corrupt-' + i, 1000000 + i));
+  }
+  const t0 = Date.now();
+  const drop = SR.pickQuarantineToDelete(files, 1);
+  const ms = Date.now() - t0;
+  eq(drop.length, 99);
+  eq(drop[0], 'flashfind-index.json.corrupt-0');
+  eq(drop[98], 'flashfind-index.json.corrupt-98');
+  ok(!drop.includes('flashfind-index.json.corrupt-99'), '最新一份必须保留');
+  ok(ms < 500, '耗时 ' + ms + ' ms 超阈值');
+  console.log(`    · SnapshotRetention：100,000 个文件名清理筛选 ${ms} ms，删除 ${drop.length} 个`);
+});
+
+test('FileClassifier.collapsePathSegments：折叠 . / .. 段、根以上丢弃、保持绝对性', () => {
+  eq(C.collapsePathSegments('/a/b/../c'), '/a/c');
+  eq(C.collapsePathSegments('/a/./b'), '/a/b');
+  eq(C.collapsePathSegments('/../a'), '/a', '根以上的 .. 被丢弃');
+  eq(C.collapsePathSegments('/a/../../b'), '/b');
+  eq(C.collapsePathSegments('/'), '/');
+  eq(C.collapsePathSegments('/a/b/'), '/a/b');
+  eq(C.collapsePathSegments('/a//b'), '/a/b');
+  eq(C.collapsePathSegments('/storage/Users/currentUser/Documents'), '/storage/Users/currentUser/Documents');
+  eq(C.collapsePathSegments('a/../b'), 'b');
+  eq(C.collapsePathSegments('a/../../b'), '../b', '相对路径保留无法消解的 ..');
+  eq(C.collapsePathSegments('./a'), 'a');
+  eq(C.collapsePathSegments(''), '.');
+  eq(C.collapsePathSegments('.'), '.');
+  eq(C.collapsePathSegments('a\\b\\..\\c'), 'a/c', '反斜杠归一化');
+  eq(C.collapsePathSegments('/..'), '/');
+  eq(C.collapsePathSegments('/a/...'), '/a/...', '... 不是父目录段');
+});
+
+test('FileClassifier.hasRelativeSegment：识别 . / .. 段且不误伤隐藏文件与含点文件名', () => {
+  eq(C.hasRelativeSegment('/a/../b'), true);
+  eq(C.hasRelativeSegment('/a/./b'), true);
+  eq(C.hasRelativeSegment('..'), true);
+  eq(C.hasRelativeSegment('.'), true);
+  eq(C.hasRelativeSegment('/a/..'), true);
+  eq(C.hasRelativeSegment('/a\\..\\b'), true);
+  eq(C.hasRelativeSegment('/a/.hidden'), false);
+  eq(C.hasRelativeSegment('/a/file..txt'), false);
+  eq(C.hasRelativeSegment('/a/.../b'), false);
+  eq(C.hasRelativeSegment('/'), false);
+  eq(C.hasRelativeSegment(''), false);
+  eq(C.hasRelativeSegment('/storage/Users/currentUser/Documents'), false);
+});
+
+test('SnapshotSchema：拒绝含 . / .. 段的记录、根目录与目录缓存路径（纵深防御）', () => {
+  // 记录路径含 ..
+  const r1 = validSnapshot();
+  r1.records.push(snapshotRecord('/storage/Documents/../etc/passwd', { isDir: false, size: 1, mtime: NOW }));
+  const d1 = decodeSnap(r1);
+  ok(d1.ok && d1.data !== null);
+  ok(d1.data.droppedTotal() >= 1, '含 .. 的记录应被丢弃并计数');
+  eq(d1.data.records.length, 2, '其余合法记录保留');
+  for (const rec of d1.data.records) {
+    ok(!rec.path.includes('..'), '不得有遍历段残留: ' + rec.path);
+  }
+  // 记录路径含 .
+  const r2 = validSnapshot();
+  r2.records[0].path = '/storage/Documents/./report.pdf';
+  const d2 = decodeSnap(r2);
+  ok(d2.data.droppedTotal() >= 1, '含 . 段的记录应被丢弃');
+  ok(!d2.data.records.some((rec) => rec.path.includes('/./')));
+  // 根目录路径含 ..
+  const r3 = validSnapshot();
+  r3.roots[0].path = '/storage/Documents/..';
+  const d3 = decodeSnap(r3);
+  eq(d3.data.roots.length, 0, '含 .. 的根目录被丢弃');
+  eq(d3.data.records.length, 0, '根目录被丢弃后其记录一并剔除');
+  eq(d3.data.dirCaches.length, 0);
+  // 目录缓存路径含 .
+  const r4 = validSnapshot();
+  r4.dirCaches[0].path = '/storage/Documents/./sub';
+  const d4 = decodeSnap(r4);
+  eq(d4.data.dirCaches.length, 0, '含 . 段的目录缓存被丢弃');
+  ok(d4.data.droppedTotal() >= 1);
+  // 正常快照不受影响
+  const d5 = decodeSnap(validSnapshot());
+  eq(d5.data.droppedTotal(), 0);
+  eq(d5.data.records.length, 2);
+});
+
 // ---------- 输出 ----------
 await Promise.all(pendingTests);
 const total = passed + failures.length;

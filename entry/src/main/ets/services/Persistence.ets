@@ -10,6 +10,7 @@ import {
   SnapshotDecodeResult,
   decodeSnapshotText
 } from '../core/SnapshotSchema';
+import { QUARANTINE_PREFIX, QuarantineFile, pickQuarantineToDelete } from '../core/SnapshotRetention';
 import { writeSnapshotTask } from './SnapshotWriter';
 
 export class PersistedSnapshot {
@@ -52,9 +53,11 @@ export class LoadResult {
 export class IndexPersistence {
   private filePath: string;
   private tempPrefix: string;
+  private dirPath: string;
   private tempSeq: number = 0;
 
   constructor(context: common.UIAbilityContext) {
+    this.dirPath = context.filesDir;
     this.filePath = context.filesDir + '/flashfind-index.json';
     this.tempPrefix = context.filesDir + '/flashfind-index.json.tmp';
   }
@@ -120,6 +123,42 @@ export class IndexPersistence {
     } catch (error) {
       // 留存失败不阻塞启动；下一次保存会覆盖损坏文件
     }
+  }
+
+  /**
+   * 清理历史遗留的损坏隔离文件，仅保留最新 keep 份（默认 1）。
+   * 只处理 `flashfind-index.json.corrupt-*` 前缀的文件，不触碰快照本体与临时文件；任何失败均静默忽略。
+   * 返回实际删除数量。
+   */
+  async cleanupQuarantine(keep: number = 1): Promise<number> {
+    let removed: number = 0;
+    try {
+      const names: string[] = await fs.listFile(this.dirPath);
+      const files: QuarantineFile[] = [];
+      for (let i = 0; i < names.length; i++) {
+        if (names[i].length > QUARANTINE_PREFIX.length && names[i].startsWith(QUARANTINE_PREFIX)) {
+          let mtimeMs: number = 0;
+          try {
+            mtimeMs = fs.statSync(this.dirPath + '/' + names[i]).mtime * 1000;
+          } catch (statError) {
+            mtimeMs = 0;
+          }
+          files.push(new QuarantineFile(names[i], mtimeMs));
+        }
+      }
+      const drop: string[] = pickQuarantineToDelete(files, keep);
+      for (let i = 0; i < drop.length; i++) {
+        try {
+          fs.unlinkSync(this.dirPath + '/' + drop[i]);
+          removed++;
+        } catch (unlinkError) {
+          // 单个文件删除失败不影响其余清理
+        }
+      }
+    } catch (error) {
+      // 目录不可读等：跳过清理，不阻塞启动
+    }
+    return removed;
   }
 
   /**

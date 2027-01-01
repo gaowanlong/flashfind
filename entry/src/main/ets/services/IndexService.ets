@@ -25,7 +25,6 @@ import {
   joinPath,
   makeFileRecord,
   nameOfPath,
-  normalizeDirPath,
   rootDisplayName,
   stableHash
 } from '../core/FileClassifier';
@@ -274,6 +273,8 @@ export class IndexService {
       this.pushIssue(new IndexIssue('cache_' + Date.now().toString(36), Date.now(), IssueCode.CACHE_CORRUPTED,
         this.persistence.getPath(), '索引缓存损坏，已备份原文件并重新建立空索引', '', load.message));
     }
+    // 隐私残留清理：损坏隔离文件含全部文件名与路径，仅保留最新 1 份（失败不影响启动）
+    await this.persistence.cleanupQuarantine(1);
 
     // 应用/设备重启后，已持久化的授权必须显式激活；失败则保留缓存可搜索，但标记「需要重新授权」
     const sigBefore: string = this.rootsSignature();
@@ -438,10 +439,6 @@ export class IndexService {
       this.scheduleIdleCompaction(120);
     }
     return result;
-  }
-
-  rebuildStructures(): void {
-    this.index.rebuildStructures();
   }
 
   // ------------------------------------------------------------------
@@ -1677,27 +1674,6 @@ export class IndexService {
     }
   }
 
-  /** 只清除全局级异常（不归属任何根目录）；扫描 / 其它修改进行中时返回 busy 结果 */
-  clearGlobalIssues(): MutationResult {
-    const lease: GateLease | null = this.gate.tryAcquire(GateKind.MUTATE, Date.now());
-    if (lease === null) {
-      const busy: MutationResult = new MutationResult();
-      busy.busy = true;
-      busy.message = gateBusyMessage(this.gate.activeKind());
-      return busy;
-    }
-    try {
-      this.issues = this.issues.filter((issue: IndexIssue) => issue.rootId.length > 0);
-      this.requestPersist();
-      const result: MutationResult = new MutationResult();
-      result.ok = true;
-      result.message = '已清除全局异常记录';
-      return result;
-    } finally {
-      this.gate.release(lease.token);
-    }
-  }
-
   /** 注册保存状态变化回调（每次保存结束回填 lastSaveOk/lastSaveMessage 后触发，用于刷新横幅） */
   setOnSaveSettled(callback: () => void): void {
     this.onSaveSettled = callback;
@@ -1824,15 +1800,5 @@ export class IndexService {
     snapshot.dirCaches = caches;
     snapshot.issues = this.issues;
     return snapshot;
-  }
-
-  /** 供错误提示使用：将路径转为可读的根目录名 */
-  displayRootName(rootPath: string): string {
-    return rootDisplayName(normalizeDirPath(rootPath));
-  }
-
-  /** 计算子路径（主要供调试/测试） */
-  childPath(parent: string, child: string): string {
-    return joinPath(parent, child);
   }
 }

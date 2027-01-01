@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### 修复与加固（隐私 / 安全 / 可维护性：隔离文件清理、路径段校验与未用接口清理，P1-9 + P2-1）
+
+- **新增 `core/SnapshotRetention.ets`**（纯逻辑，可单测）：`QUARANTINE_PREFIX`、`QuarantineFile(name, mtimeMs)`、`isQuarantineName(name)`（前缀 `flashfind-index.json.corrupt-` 且后缀非空）、`pickQuarantineToDelete(files, keep = 1)`（只考虑隔离文件、按 mtime 从旧到新、NaN 视为最旧、同时间按名称升序、保留最新 keep 份、keep ≤ 0 按 1 处理、不改入参）
+- **隔离文件留存清理**：`IndexPersistence.cleanupQuarantine(keep = 1)`（`await fs.listFile` + `statSync` 取 mtime，仅删除前缀匹配的旧隔离文件，失败静默，返回删除数）；`IndexService.runInit` 在加载快照（含损坏隔离）后调用，旧隔离文件不再无限累积，降低含全部文件名 / 路径的敏感元数据留存面
+- **路径安全加固**：`core/FileClassifier.ets` 新增 `hasRelativeSegment(path)`（识别 `.` / `..` 段，不误伤 `.hidden` / `file..txt` / `...`）与 `collapsePathSegments(path)`（折叠 `.` / `..`，根以上的 `..` 丢弃，保留绝对/相对性质与反斜杠归一化）；`SnapshotSchema.cleanAbsolutePath` 拒绝含 `.` / `..` 段的根目录、记录与目录缓存路径（计为被剔除条目）；`PermissionService.toOpenableUri` 在拼接 URI 前折叠路径段，`file://` 前缀原样保留
+- **未用接口清理（P2-1）**：删除无调用点的 `IndexService.rebuildStructures` / `displayRootName` / `childPath` / `clearGlobalIssues`（及随之未使用的 `normalizeDirPath` 导入）；`SearchIndex.rebuildStructures` 与 `SearchIndex.clear` 仅作测试辅助保留
+- 测试：`scripts/run-core-tests.mjs` 新增 7 个用例（用例总数 167 → 174）：隔离前缀识别、保留最新 keep 份与混合列表、入参不被修改、3,000 组随机列表对照独立参考模型、100,000 个文件名筛选性能（实测 1 ms，阈值 500 ms）、`collapsePathSegments` 16 组边界（绝对/相对/根以上/反斜杠/`...`）、`hasRelativeSegment` 12 组边界、快照拒绝 `.` / `..` 路径（记录 / 根目录 / 目录缓存）且合法快照不受影响
+- API 26 release 构建通过
+
 ### 改进（正确性 / 原地修改兜底策略，P1-5）
 
 - **新增 `core/ScanPolicy.ets`**（纯逻辑，可单测）：`shouldAutoFull(root, nowMs, intervalMs?)`（距上次完整校验 ≥ 24 小时返回 true；缺失记录 / 时钟回拨 / 非法时间返回 false）、`sigMtimeMs(sig)` / `sigName(sig)`（解析目录缓存签名 `name\u0001mtimeMs\u0001size`，畸形返回 0 / 空串）、`dirNeedsFullListing(entry, nowMs, windowMs?)`（旧缓存中存在 7 天内修改过的直接子文件时返回 true；子目录不计、未来时间保守视为近期）、`latestFullScanAt(roots)`、`describeFullScanAge(roots, nowMs)`

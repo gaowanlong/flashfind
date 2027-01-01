@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileShare, fileUri, picker } from '@kit.CoreFileKit';
 import { uri } from '@kit.ArkTS';
-import { normalizeDirPath } from '../core/FileClassifier';
+import { collapsePathSegments, normalizeDirPath } from '../core/FileClassifier';
 
 export class PermissionOutcome {
   ok: boolean;
@@ -85,7 +85,11 @@ export class PermissionService {
    * 沙箱路径交给系统 fileUri；公共目录 /storage/... 使用 docs 授权命名空间。
    */
   static toOpenableUri(path: string): string {
-    const clean: string = normalizeDirPath(path);
+    // file:// 前缀原样保留；其余路径折叠 `.` / `..` 段，避免改写后的索引路径拼接出越界 URI
+    if (path.startsWith('file://')) {
+      return normalizeDirPath(path);
+    }
+    const clean: string = collapsePathSegments(path);
     if (clean.startsWith('/data/')) {
       try {
         return fileUri.getUriFromPath(clean);
