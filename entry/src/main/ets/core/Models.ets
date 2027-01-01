@@ -379,3 +379,8 @@ export const SORT_OPTIONS: FilterOption[] = [
   new FilterOption(SortBy.SIZE, '大小', ''),
   new FilterOption(SortBy.KIND, '类型', '')
 ];
+
+/** 深拷贝一条异常记录：对外返回副本或构建快照时使用，调用方修改返回值不影响内部状态 */
+export function cloneIssue(issue: IndexIssue): IndexIssue {
+  return new IndexIssue(issue.id, issue.time, issue.code, issue.path, issue.message, issue.rootId, issue.detail);
+}

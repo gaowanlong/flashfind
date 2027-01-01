@@ -94,7 +94,7 @@ FlashFind/
             │   ├── ExcludeRules.ets    # 排除规则规范化与 ExcludeMatcher（目录名/绝对路径/相对片段）
             │   ├── QueryParser.ets     # 查询词法、语法解析、时间/大小边界计算
             │   ├── RenameRules.ets     # 重命名名称校验（UTF-8 字节长度/非法字符）与默认选区
-            │   ├── SnapshotSchema.ets  # 快照解码与逐条校验/修复：顶层损坏判定、记录/根目录/目录快照/异常过滤与计数
+            │   ├── SnapshotSchema.ets  # 快照解码与逐条校验/修复：顶层损坏判定、版本迁移链、记录/根目录/目录快照/异常过滤与计数
             │   ├── ChunkWrite.ets      # 分块写完整缓冲区：短写循环补齐、返回值越界/中断判定（Persistence 与单测共用）
             │   ├── SaveScheduler.ets   # 保存调度状态机：合并去抖、最长等待上限、在途互斥、立即冲洗
             │   ├── RenameJournal.ets   # 重命名回退日志与恢复判定：崩溃后回滚未提交副本 / 完成迁移，流式复制分块与进度
@@ -174,7 +174,7 @@ FlashFind/
 ```
 
 `core/` 不导入任何系统 Kit，因此 `scripts/run-core-tests.mjs` 可以直接用 DevEco 自带的 TypeScript
-把 `.ets` 转成 CommonJS 在 Node 中运行（181 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径）、日志路径标识与诊断信息（pathTag 稳定且不含路径内容 / 空输入行结构 / 统计与四种根状态计数 / 保存失败消息压缩与截断 / 最近异常仅列最新 5 条与位置回退文案 / 120 字符边界 / 纯函数不改入参 / 2,000 次生成性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
+把 `.ets` 转成 CommonJS 在 Node 中运行（187 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径）、日志路径标识与诊断信息（pathTag 稳定且不含路径内容 / 空输入行结构 / 统计与四种根状态计数 / 保存失败消息压缩与截断 / 最近异常仅列最新 5 条与位置回退文案 / 120 字符边界 / 纯函数不改入参 / 2,000 次生成性能）、快照版本迁移链与内部对象副本（版本边界 / v1→v2→v3 链式迁移 / 缺步骤与异常 / 迁移失败按损坏隔离 / 20,000 次两步迁移性能 / `cloneIssue` 深拷贝与 5,000 条克隆性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
 
 ---
 
@@ -182,7 +182,7 @@ FlashFind/
 
 | 模块 | 职责 | 关键点 |
 | --- | --- | --- |
-| `core/Models.ets` | 所有跨层数据契约 | 枚举与类全部显式声明类型，兼容 ArkTS 严格模式 |
+| `core/Models.ets` | 所有跨层数据契约（含 `cloneIssue(issue)` 异常深拷贝） | 枚举与类全部显式声明类型，兼容 ArkTS 严格模式 |
 | `core/FileClassifier.ets` | 扩展名 → `FileKind`；`normalizeDirPath` / `dirOfPath` / `nameOfPath` / `joinPath` / `makeFileRecord`；`hasRelativeSegment(path)`（检测 `.` / `..` 段）；`collapsePathSegments(path)`（折叠 `.` / `..` 段、根以上 `..` 丢弃）；`pathTag(path)`（日志用路径哈希前 8 位）；顶层目录友好名（Desktop→桌面、Documents→文档、Downloads→下载） | 不跟随符号链接；末尾点 / 隐藏文件扩展名处理 |
 | `core/ExcludeRules.ets` | 规则规范化（trim、去尾部 `/`、反斜杠转 `/`）与 `ExcludeMatcher` | 名称类规则匹配任意层级同名目录；含 `/` 且非绝对路径按路径片段匹配；`isRecordExcluded` 从记录父目录逐级向上检查所有祖先 |
 | `core/QueryParser.ets` | 词法（空白分词：半角/全角空格、Tab、不换行空格；引号保留空格、未闭合引号回退）、按前缀解析为 `QueryTerm[]`、非法值写入 `ParsedQuery.errors` | 词与子句间 AND（顺序无关）；单个子句逗号列表 OR；支持中英文类型别名、`size:>100mb`/`1mb..100mb`/`10mb-100mb`、`date:today\|7d\|30d\|year\|YYYY-MM-DD` |
@@ -200,7 +200,7 @@ FlashFind/
 | `core/Highlights.ets` | 仅对正向 `PLAIN / NAME / PATH` 词生成高亮区间，去重、排序、合并相邻/重叠区间，切成 `TextSegment[]` 供 `Text + Span` 着色 | 不区分大小写 |
 | `core/Formatters.ets` | `formatSize`、`formatNumber`、`formatListTime`（今天/昨天/同年省略年）、`formatFullTime`、`formatRelativeTime`、`formatScanDuration`（<1s 毫秒 / <60s 秒 1 位小数 / ≥60s 分秒 / ≥1h 小时分，非法值 `0 ms`）、`friendlyPath`（`/storage/Users/currentUser`→`~`，仅展示用） | 展示路径缩写不影响真实路径与文件操作 |
 | `core/RenameRules.ets` | `MAX_NAME_UTF8_BYTES = 255`、`utf8ByteLength`（手写代理对计数，不依赖 TextEncoder）、`validateNewName`（空/空白/首尾空白/未变化/`.`、`..`/含 `/` 或 `\`/控制字符/超长）、`renameSelectionEnd`（文件不选扩展名、文件夹与隐藏文件全选） | 纯逻辑，供对话框校验与选中范围使用，可在 Node 单测 |
-| `core/SnapshotSchema.ets` | `SNAPSHOT_VERSION`；`decodeSnapshotText` / `sanitizeSnapshot` 对快照做两级校验：顶层非法（无法解析 / 版本不符 / 核心数组缺失）整份判损坏，单条非法或重复逐条剔除并计数（`dropped*` / `droppedTotal()`） | 记录只信任 `path / isDir / size / mtime / rootId`，其余派生字段由 `makeFileRecord` 重建；根目录丢弃时连带剔除其记录、目录快照与异常；重复路径保留最后一条；路径含 `.` / `..` 段一律丢弃（纵深防御，避免改写后的路径带入 URI 拼接） |
+| `core/SnapshotSchema.ets` | `SNAPSHOT_VERSION`；`SnapshotMigration` / `SNAPSHOT_MIGRATIONS` / `migrateSnapshot(raw, targetVersion, steps?)`（逐版本迁移旧快照）；`decodeSnapshotText` / `sanitizeSnapshot` 对快照做两级校验：顶层非法（无法解析 / 版本不符 / 核心数组缺失）整份判损坏，单条非法或重复逐条剔除并计数（`dropped*` / `droppedTotal()`）；`SnapshotDecodeResult.migratedFrom` 记录来源版本 | 记录只信任 `path / isDir / size / mtime / rootId`，其余派生字段由 `makeFileRecord` 重建；根目录丢弃时连带剔除其记录、目录快照与异常；重复路径保留最后一条；路径含 `.` / `..` 段一律丢弃（纵深防御，避免改写后的路径带入 URI 拼接）；旧版本快照先迁移再做结构校验（每步校验输出为对象且 `version === fromVersion + 1`，缺失步骤 / 抛错 / 结果无效各有失败消息），迁移失败按顶层损坏隔离；版本缺失或非正整数一律「索引缓存版本不兼容」 |
 | `core/SnapshotRetention.ets` | `QUARANTINE_PREFIX`、`QuarantineFile(name, mtimeMs)`、`isQuarantineName(name)`、`pickQuarantineToDelete(files, keep = 1)` | 启动加载后清理 `flashfind-index.json.corrupt-*` 隔离文件，仅保留最新 keep 份（非隔离文件永不入选；按 mtime 从旧到新删除，NaN 视为最旧，同时间按名称升序；不改入参） |
 | `core/Diagnostics.ets` | `DiagnosticsInput`（version / nowMs / stats / roots / issues / saveOk / saveMessage）、`buildDiagnostics(input)`、`DIAGNOSTICS_MAX_ISSUES = 5`、`DIAGNOSTICS_MAX_TEXT = 120` | 生成多行纯文本诊断信息：版本、生成时间、索引条目、位置状态计数、最近保存与最新 5 条异常（含异常标签、时间、根目录名 / 已移除的位置 / 全局、消息与详情截断为单行）；纯函数、不改入参；`common/Log.ets` 提供 `logInfo/logWarn/logError`（固定 domain `0xF1A5` / tag `FlashFind`，只记场景、错误码、rootId 与 `pathTag` 路径哈希），在 rename / scan / persist / permission / file-op 失败分支埋点 |
 | `core/ChunkWrite.ets` | `WRITE_CHUNK_BYTES = 1 MiB`；`writeAllChunks(totalBytes, writeChunk)` 反复调用写入回调直到全部写完，逐次校验返回值：短写（`0 < n < length`）推进偏移继续写，返回 `0/负数/非整数/NaN/越界` 或回调抛异常均判失败并回报已写字节数 | 纯逻辑：回调由调用方提供（ArkTS 里是 `fs.writeSync`，Node 单测里是模拟 sink），32 MiB / 1 MiB 块与 4 KiB 短写均有用例 |
@@ -208,7 +208,7 @@ FlashFind/
 | `core/RenameJournal.ets` | `RenamePhase`（`copying` / `deleting_old`）、`decodeRenameJournal` / `encodeRenameJournal`（容忍损坏、逐条校验、同 `oldPath` 保留最后一条、`newPath` 冲突丢弃后来者、上限 32 条）、`decideRenameRecovery(entry, oldExists, newExists, newSize)` 纯函数判定、`nextCopyChunk` / `copyPercent` | 所有删除只在能确认副本由本次操作创建时进行；无法判定（如原文件与副本并存但大小不一致）一律保留现状交由重扫描核对；`upsert / remove / setRenamePhase` 均为不可变操作 |
 | `services/PermissionService.ets` | `pickFolder`（`DocumentViewPicker` + `DocumentSelectMode.FOLDER`、`maxSelectNumber=1`）；`pathFromUri`（`uri.URI(uri).path`）；`toOpenableUri`；`persistRead` / `activateRead` / `revokeRead`；`canUseFolderPicker` / `canPersist`（`canIUse` 能力查询） | 授权模式优先 `READ_MODE \| WRITE_MODE`、失败降级只读；`PermissionOutcome(ok, message, writable)` 标记写入能力；持久化失败不抛错，交由上层降级并提示 |
 | `services/FileSystemScanner.ets` | 递归目录树，快照对比，产出 `ScanOutput`（`upserts`、`removedPaths`、`removedPrefixes`、`cache`、`issues`、`capped`、`cancelled`、`fatal*`）；`ScanRequest.maxRecords` 可覆盖单次扫描条目上限、`ScanRequest.cancel` 传入取消令牌 | 见 §5.3 增量扫描；每个目录入口与每个 `STAT_CHUNK`（32 个条目）分块前检查取消令牌；被取消时 `ScanOutput.cancelled=true` 且 `upserts / removals / cache / issues` 全部为空（不输出任何部分结果）；达到 `ScanBudget` 上限时登记 `SCAN_LIMIT`（「索引条目已达上限…」）并提前结束本次收录 |
-| `services/Persistence.ets` | 快照读写（`filesDir/flashfind-index.json`）；解码委托 `core/SnapshotSchema`；顶层损坏隔离（改名 `*.corrupt-<ts>`）并返回 `corrupted`，逐条剔除时返回 `droppedEntries`；写入：UTF-8 编码后按 1 MiB 分块写临时文件（`core/ChunkWrite` 校验短写）→ `fsync` → 校验临时文件大小等于字节数 → `rename` 原子替换；每次写入使用独立临时名 `*.tmp-<时间戳>-<序号>`，失败清理 | `saveAsync` 经 `SnapshotWriter.writeSnapshotTask` 在 TaskPool 工作线程执行编码与写盘，序列化（`JSON.stringify`）仍在调用线程；TaskPool 提交/执行异常自动退回 `saveTextSync` 在当前线程按同一流程写入；写入失败返回 `SaveStatus` 而不抛错；`quarantine()` 供上层在应用快照异常时隔离坏文件；`cleanupQuarantine(keep = 1)` 在启动加载后清理历史隔离文件仅保留最新 1 份（不触碰快照本体与临时文件，失败静默） |
+| `services/Persistence.ets` | 快照读写（`filesDir/flashfind-index.json`）；解码委托 `core/SnapshotSchema`；顶层损坏隔离（改名 `*.corrupt-<ts>`）并返回 `corrupted`，逐条剔除时返回 `droppedEntries`，旧版本迁移成功时返回 `migratedFrom`；写入：UTF-8 编码后按 1 MiB 分块写临时文件（`core/ChunkWrite` 校验短写）→ `fsync` → 校验临时文件大小等于字节数 → `rename` 原子替换；每次写入使用独立临时名 `*.tmp-<时间戳>-<序号>`，失败清理 | `saveAsync` 经 `SnapshotWriter.writeSnapshotTask` 在 TaskPool 工作线程执行编码与写盘，序列化（`JSON.stringify`）仍在调用线程；TaskPool 提交/执行异常自动退回 `saveTextSync` 在当前线程按同一流程写入；写入失败返回 `SaveStatus` 而不抛错；`quarantine()` 供上层在应用快照异常时隔离坏文件；`cleanupQuarantine(keep = 1)` 在启动加载后清理历史隔离文件仅保留最新 1 份（不触碰快照本体与临时文件，失败静默） |
 | `services/SnapshotWriter.ets` | `@Concurrent writeSnapshotTask(tempPath, filePath, text): string`：编码 → 分块写 → `fsync` → 大小校验 → `rename`，返回空串表示成功、非空为失败原因（内联关闭 fd 与清理临时文件） | 跨线程只传递字符串；与 `Persistence.saveTextSync` 共用同一套 `ChunkWrite` 校验逻辑 |
 | `services/IndexService.ets` | 持有索引、根目录、排除规则、目录快照、异常列表；提供 `init/addRoot/reauthorizeRoot/removeRoot/scanRoot/canScanIncremental/addExclude/removeExclude/clearIssues/search/renameRecord` 等；扫描串行化、去重异常、上限 80 条；保存经 `requestPersist(immediate)` 去抖合并 / `persistNow()` 标记并立即冲洗 / `flushSave()` 仅冲洗未落盘修改 / `setOnSaveSettled(cb)` 回填状态 | `init`：解码后的快照在 try/catch 中应用，异常按缓存损坏隔离并回到空索引；有剔除条目时登记 `CACHE_REPAIRED` 异常并继续使用其余索引；随后按 `filesDir/flashfind-rename-journal.json` 恢复上次被中断的回退式重命名（回滚未提交副本或完成索引迁移，登记 `RENAME_RECOVERED` 并返回 `recoveredRenames`）；**仅当本次启动改变了持久化状态（修复缓存、授权激活结果变化、新增异常、恢复完成）才安排保存**；`renameRecord(oldPath, newName, hooks?)` 校验名称/冲突 → 真实改名；系统拒绝 rename 时文件走流式复制回退（1 MiB 分块、进度回调、可取消、fsync 后校验大小与原文件未变、写日志后再删原文件，副本真实 mtime/size 写入索引，失败/取消回滚并清理副本，清理失败明确提示手动删除路径）→ 同步索引/子树/目录快照并 `persistNow()`；扫描收尾同样 `persistNow()`；其他设置类修改只 `requestPersist()` 去抖后台落盘；`searchAsync(request, shouldCancel)` 走协作式检索（每 20,000 候选让出一次，取消返回 null）；`scanRoot(..., cancel?)` 支持取消令牌：进入前已请求取消则直接返回 `cancelled=true` 且不扫描，枚举阶段取消则丢弃结果、索引 / 目录快照 / 根目录状态 / 异常列表与磁盘快照全部保持原样且不写盘，写入阶段取消则写完当前根目录并落盘后返回 `cancelled=true, cancelDeferred=true`；应用阶段按每批 2,000 条写入索引（`beginBulk` → `applyRemovals` / `addRecordsBatch` → `endBulk(true)`），批次间让出并上报 `APPLYING` 进度（`applied / applyTotal`）；扫描与检索结束后通过 `scheduleIdleCompaction` 定时调用 `compactCooperative` 空闲分批重建；UI 只读副本 |
 | `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`，含背景/侧栏/选中/强调渐变与卡片/浮层阴影）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色、`RENAME_INPUT_ID` | 组件禁止硬编码颜色；浅/深色各 80 个同名令牌定义在 `resources/base` 与 `resources/dark`，随颜色模式自动切换 |
@@ -365,6 +365,11 @@ class PersistedSnapshot {
 - **顶层损坏**：JSON 无法解析、版本不等于 `SNAPSHOT_VERSION`、`roots / excludes / records / dirCaches` 任一不是数组 → 整份快照判为损坏，坏文件改名为 `flashfind-index.json.corrupt-<时间戳>` 留存，界面横幅提示「索引缓存损坏，已备份原文件并重新建立空索引」；
 - **逐条修复**：单条根目录 / 记录 / 目录快照 / 排除规则 / 异常非法或重复时只剔除该条并计数，其余数据照常加载；记录只信任 `path / isDir / size / mtime / rootId`，派生字段一律由 `makeFileRecord` 重建（规范化路径、重新分类、生成小写键）；丢失的根目录其记录、目录快照与异常一并剔除；重复路径保留最后一条。剔除数量经 `LoadResult.droppedEntries` 返回，`init()` 登记 `CACHE_REPAIRED` 异常并在横幅说明，本次启动后的保存会写回修复后的快照。
 
+版本迁移与副本安全（P2-3 + P2-4）：
+
+- **快照版本迁移链**：`SnapshotSchema` 提供 `SnapshotMigration(fromVersion, apply)`、`SNAPSHOT_MIGRATIONS` 与 `migrateSnapshot(raw, targetVersion, steps?)`。当前 `SNAPSHOT_VERSION = 1` 为首版、迁移表为空；`sanitizeSnapshot` 先执行迁移再做原有结构校验：版本等于目标直接通过；低于目标按 `fromVersion` 逐级查找步骤（每步校验输出为对象且 `version === fromVersion + 1`，缺失步骤 / 抛错 / 结果无效 / 版本不符分别给出明确失败消息），迁移成功时 `SnapshotDecodeResult.migratedFrom` 与 `LoadResult.migratedFrom` 携带来源版本，`init()` 据此登记 `CACHE_REPAIRED` 异常「索引缓存已从旧版本（vN）自动迁移到当前格式」，使本次启动后的保存写回新格式。版本缺失、非正整数或高于当前版本仍按顶层损坏处理（「索引缓存版本不兼容」），迁移失败同样隔离坏文件。
+- **内部对象副本安全**：`Models.cloneIssue(issue)` 深拷贝单条异常；`IndexService.getIssues()` 返回逐条克隆、按时间倒序的数组；`buildSnapshot()` 拷贝 `roots`（经 `getRoots()`）、`excludes`、`issues` 与 `dirCaches` 数组（仅 `records` 保留只读引用，仅供同步序列化，避免数十万条克隆开销），调用方修改返回值不再污染服务内部状态。
+
 `init()` 应用快照的步骤整体包在 `try/catch` 中：即使校验通过后仍出现未预期异常，也会清空恢复状态、隔离坏文件、从空索引启动并登记 `CACHE_CORRUPTED`，不再让异常冒泡导致每次启动都失败。
 
 隐私与安全加固（P1-9 + P2-1）：
@@ -412,7 +417,7 @@ class PersistedSnapshot {
 
 | 方法 | 说明 |
 | --- | --- |
-| `init(): Promise<InitResult>` | 全程持有 `MUTATE` 租约，已被占用时返回 `busy=true` 不执行。读取快照：解码与逐条校验在 `core/SnapshotSchema` 完成；顶层损坏或应用快照抛异常时隔离坏文件并回退空索引（`cacheCorrupted` + `CACHE_CORRUPTED` 异常）；有条目被剔除时保持可用并登记 `CACHE_REPAIRED`（`repairedEntries`）；再对 `persistent` 根目录调用 `activatePermission`，失败或仅会话授权的标记 `NEEDS_AUTH` 并写入异常；随后按重命名日志恢复上次被中断的回退式重命名（`recoveredRenames`，有结果时登记 `RENAME_RECOVERED`）；仅当持久化状态确有变化时才 `requestPersist()` 去抖写盘；返回总数、需授权数、恢复数量 |
+| `init(): Promise<InitResult>` | 全程持有 `MUTATE` 租约，已被占用时返回 `busy=true` 不执行。读取快照：解码与逐条校验在 `core/SnapshotSchema` 完成；顶层损坏或应用快照抛异常时隔离坏文件并回退空索引（`cacheCorrupted` + `CACHE_CORRUPTED` 异常）；有条目被剔除时保持可用并登记 `CACHE_REPAIRED`（`repairedEntries`）；旧版本快照迁移成功时按 `migratedFrom` 登记 `CACHE_REPAIRED` 并触发写回新格式；再对 `persistent` 根目录调用 `activatePermission`，失败或仅会话授权的标记 `NEEDS_AUTH` 并写入异常；随后按重命名日志恢复上次被中断的回退式重命名（`recoveredRenames`，有结果时登记 `RENAME_RECOVERED`）；仅当持久化状态确有变化时才 `requestPersist()` 去抖写盘；返回总数、需授权数、恢复数量 |
 | `addRoot(uri): Promise<AddRootResult>` | `MUTATE` 租约（被占用返回 `busy=true`）；解析路径、查重；`persistPermission` 成功与否都添加为根目录，失败降级为会话级并登记 `PERSIST_FAILED` |
 | `reauthorizeRoot(rootId, uri)` | `MUTATE` 租约（被占用返回 `busy=true`）；重新授权；路径变化时清除旧索引与快照，保留原 `id`，回收旧 URI 授权 |
 | `removeRoot(rootId): Promise<MutationResult>` | `MUTATE` 租约（被占用返回 `busy=true`）；移除索引记录、目录快照、异常；`revokePermission`；安排去抖落盘；返回 `ok / busy / message` |
@@ -428,7 +433,7 @@ class PersistedSnapshot {
 | `addExclude(rule)` | `MUTATE` 租约（被占用返回 `busy=true`）；规范化、去重；立即 `pruneWhere` 从内存索引剔除命中记录并清理命中目录快照，立即生效无需重扫 |
 | `removeExclude(rule)` | `MUTATE` 租约（被占用返回 `busy=true`）；仅删除规则并落盘；调用方随后对全部可访问根目录做全量扫描，重新收录目录 |
 | `search(request)` | 透传 `SearchIndex.search` |
-| `getRoots/getExcludes/getIssues/getStats/getRoot/wasLastSaveOk/getLastSaveMessage/isScanning` | 返回副本或只读值 |
+| `getRoots/getExcludes/getIssues/getStats/getRoot/wasLastSaveOk/getLastSaveMessage/isScanning` | 返回副本或只读值（`getIssues()` 逐条经 `cloneIssue` 克隆并按时间倒序，`buildSnapshot()` 拷贝 roots / excludes / issues 与 dirCaches 数组，仅 records 保留只读引用供同步序列化） |
 | `clearIssues(): MutationResult` | `MUTATE` 租约（被占用返回 `busy=true`）；清空全部异常记录并落盘 |
 
 ### 5.2 搜索流程
@@ -592,11 +597,12 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 ```
 
 - 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 与 `common/*.ets` 按相对目录结构转译到 `.core-build/core`、`.core-build/common` 后执行。
-- 当前结果：**181/181 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选、2,000 次诊断信息生成等性能用例输出。
+- 当前结果：**187/187 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选、2,000 次诊断信息生成、20,000 次两步快照迁移、5,000 条异常克隆等性能用例输出。
 - 顶部横幅与扫描文案专项（14 例）：空输入与根目录查找、保存失败、重新授权与持久化去重、不可访问根目录、全局异常上限与回退、其余异常聚合、`dismissedIds` 过滤、纯函数无副作用、20,000 组随机输入对照独立参考模型、50,000 条异常派生性能（实测 < 10 ms，阈值 500 ms）、`describeScanStatus` 取消/写入/枚举/规模阈值/千分位/负数边界与 100,000 次调用性能（实测 < 20 ms，阈值 500 ms）。
 - 原地修改兜底专项（8 例）：兜底常量与 Limits 一致、`shouldAutoFull` 24 小时间隔边界 / 缺失 / 时钟回拨 / 非法入参、签名解析（名称含分隔符与畸形签名）、`dirNeedsFullListing` 7 天窗口边界与非法入参、子目录近期修改不触发父目录重列、`describeFullScanAge` 全分支、4,000 组随机输入对照独立参考模型、10×100,001 条签名判定与 100,000 次解析性能（实测约 90 ms / 10 ms，阈值 500 ms）。
 - 隔离文件清理与路径安全专项（7 例）：隔离前缀识别（空后缀 / 快照本体 / 临时文件 / 非隔离文件均不匹配）、保留最新 keep 份并兼容 keep ≤ 0、NaN mtime 视为最旧与同时间名称升序、非隔离文件永不入选、入参不被修改、3,000 组随机列表对照独立参考模型、100,000 个文件名筛选性能（实测 1 ms，阈值 500 ms）、`collapsePathSegments` 绝对/相对/根以上/反斜杠/`...` 边界、`hasRelativeSegment` 不误伤隐藏文件与含点文件名、快照拒绝含 `.` / `..` 段的记录 / 根目录 / 目录缓存且不影响合法快照。
 - 日志路径标识与诊断信息专项（7 例）：`pathTag` 稳定、长度 ≤ 8、不含路径内容；空输入与最小输入输出行结构；索引统计千分位与四种根目录状态计数；保存失败无消息 / 有消息 / 空白压缩与截断；最近异常最多 5 条（最新在前）、根名 / 已移除的位置 / 全局回退文案、空 detail 不追加括号；消息与详情 120 字符边界与单行压缩；纯函数不改入参、2,000 次生成性能（实测约 17 ms，阈值 500 ms）。
+- 快照版本迁移与副本安全专项（6 例）：`migrateSnapshot` 版本边界 / 非法入参 / 目标版本无效 / 版本超前、v1→v2→v3 链式迁移（乱序步骤取首个、调用顺序、不改入参）、缺步骤 / 步骤抛错 / 结果无效 / 步骤版本错误 / 重复步骤、旧版本快照解码集成 `migratedFrom` 且非法版本按损坏隔离、20,000 次两步迁移性能（实测约 10 ms，阈值 500 ms）、`cloneIssue` 深拷贝与 5,000 条克隆性能（实测约 1 ms，阈值 500 ms）。
 
 ### 9.3 真机验证清单（建议）
 
@@ -618,6 +624,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 统一默认上限：索引条目超过 300 项时列表只渲染前 300 行，摘要栏显示「仅显示 300 项 · 缩小范围可看到更多」，搜索结果计数（total）仍为精确值。
 - 删除已有根目录或拔除存储介质后启动：验证「不可访问」提示与旧索引仍可搜索。
 - 手动破坏 `filesDir/flashfind-index.json`（写入非法 JSON）后启动：验证缓存损坏横幅、`.corrupt-*` 备份文件生成与空索引回退。
+- 快照版本迁移：把 `flashfind-index.json` 的 `version` 改为 `0` 或 `2`（高于当前）后启动，应按顶层损坏隔离、回退空索引并提示「索引缓存损坏…」；`version` 保持 `1` 时正常加载、不出现迁移提示，且无变化重启不改写快照。
 - 最大窗口/最小窗口(1024×640)、高 DPI 缩放下三栏与详情面板排版。
 
 ---

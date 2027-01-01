@@ -32,6 +32,8 @@ export class LoadResult {
   snapshot: PersistedSnapshot | null = null;
   /** 解码时剔除的无效或重复条目数；>0 表示快照已被自动修复，调用方应提示用户 */
   droppedEntries: number = 0;
+  /** 快照由旧版本迁移而来时的原版本号（>0）；调用方应安排写回新格式 */
+  migratedFrom: number = 0;
 }
 
 /**
@@ -115,6 +117,7 @@ export class IndexPersistence {
     result.ok = true;
     result.snapshot = snapshot;
     result.droppedEntries = data.droppedTotal();
+    result.migratedFrom = decoded.migratedFrom;
     return result;
   }
 

@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### 改进（可维护性 / 快照版本迁移链与内部对象副本安全，P2-3 + P2-4）
+
+- **快照版本迁移链（P2-3）**：`core/SnapshotSchema.ets` 新增 `SnapshotMigration(fromVersion, apply)`、`SNAPSHOT_MIGRATIONS`（当前 v1 为首版、迁移表为空）与 `migrateSnapshot(raw, targetVersion, steps?)`——版本等于目标直接通过；低于目标按 `fromVersion` 逐级迁移，每步校验输出为对象且 `version === fromVersion + 1`，缺失步骤 / 步骤抛错 / 结果无效 / 版本不符各有明确失败消息；版本缺失、非正整数或高于目标仍返回「索引缓存版本不兼容」（与既有损坏判定兼容）；`SnapshotDecodeResult.migratedFrom` 与 `LoadResult.migratedFrom` 携带来源版本
+- **迁移后写回**：`sanitizeSnapshot` 先迁移再做结构校验；`IndexService.runInit` 对 `migratedFrom > 0` 登记 `CACHE_REPAIRED` 异常「索引缓存已从旧版本（vN）自动迁移到当前格式」，触发启动后保存写回新格式
+- **内部对象副本安全（P2-4）**：`core/Models.ets` 新增 `cloneIssue(issue)` 深拷贝单条异常；`IndexService.getIssues()` 逐条克隆并按时间倒序返回；`buildSnapshot()` 拷贝 `roots` / `excludes` / `issues` 与 `dirCaches` 数组（`records` 保留只读引用供同步序列化，避免数十万条克隆开销）
+- 测试：`scripts/run-core-tests.mjs` 新增 6 个用例（用例总数 181 → 187）：`migrateSnapshot` 版本边界与非法入参、v1→v2→v3 链式迁移（乱序步骤取首个 / 调用顺序 / 不改入参）、缺步骤 / 步骤抛错 / 结果无效 / 步骤版本错误、旧版本快照解码集成 `migratedFrom` 且非法版本按损坏隔离、20,000 次两步迁移性能（实测约 10 ms）、`cloneIssue` 深拷贝与 5,000 条克隆性能（实测约 1 ms）
+- API 26 release 构建通过
+
 ### 改进（可观测性 / 统一日志与「复制诊断信息」，P1-8）
 
 - **新增 `common/Log.ets`**：`LOG_DOMAIN = 0xF1A5`、`LOG_TAG = 'FlashFind'`、`logInfo / logWarn / logError`（`hilog` 包装，`%{public}s` 输出 `[场景] 细节`，自身异常全部吞掉不影响主流程）

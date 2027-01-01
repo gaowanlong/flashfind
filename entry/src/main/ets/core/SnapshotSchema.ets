@@ -62,6 +62,118 @@ export class SnapshotDecodeResult {
   ok: boolean = false;
   message: string = '';
   data: SnapshotData | null = null;
+  /** 由旧版本快照迁移而来时记录原版本号（>0）；0 表示无需迁移或不是迁移路径 */
+  migratedFrom: number = 0;
+}
+
+// ------------------------------------------------------------------
+// 版本迁移链（P2-3）
+// ------------------------------------------------------------------
+
+/** 单条迁移步骤：把 fromVersion 的原始快照转换为 fromVersion + 1 的原始快照（返回新对象，不要修改入参） */
+export class SnapshotMigration {
+  fromVersion: number = 0;
+  apply: (raw: Object) => Object;
+
+  constructor(fromVersion: number, apply: (raw: Object) => Object) {
+    this.fromVersion = fromVersion;
+    this.apply = apply;
+  }
+}
+
+/**
+ * 已注册的迁移步骤：当前 SNAPSHOT_VERSION = 1 为首个快照版本，暂无迁移步骤。
+ * 未来把 SNAPSHOT_VERSION 升到 2 时，在此追加 `v1 -> v2` 迁移（补全新字段 / 转换旧字段后返回新对象），
+ * 并在单测中覆盖迁移链与失败路径即可平滑升级，不再整份隔离旧缓存。
+ */
+export const SNAPSHOT_MIGRATIONS: SnapshotMigration[] = [];
+
+export class SnapshotMigrationResult {
+  ok: boolean = false;
+  /** 迁移到目标版本后的原始快照对象（未迁移时为原对象） */
+  raw: Object | null = null;
+  /** 原始版本号 */
+  fromVersion: number = 0;
+  /** 是否实际执行了迁移 */
+  migrated: boolean = false;
+  message: string = '';
+}
+
+/**
+ * 把原始快照对象迁移到 targetVersion（纯函数，不修改入参）：
+ * - version 等于 target：原样返回（migrated=false）；
+ * - version 缺失 / 非数值 / 0 / 负数 / 小数、或高于 target（新版本快照旧程序不读）→「索引缓存版本不兼容」；
+ * - version 低于 target：从 fromVersion 起按版本号逐级查找步骤并依次执行，每步结果必须是对象且
+ *   `version === 当前版本 + 1`；缺少步骤、步骤抛异常、步骤结果无效均返回失败原因
+ *   （由调用方按快照损坏隔离并重建）。
+ */
+export function migrateSnapshot(raw: Object | null | undefined, targetVersion: number,
+  steps: SnapshotMigration[] = SNAPSHOT_MIGRATIONS): SnapshotMigrationResult {
+  const res: SnapshotMigrationResult = new SnapshotMigrationResult();
+  if (raw === null || raw === undefined || !isObjectEntry(raw) || Array.isArray(raw)) {
+    res.message = '索引缓存无法解析';
+    return res;
+  }
+  const source: RawSnapshot = raw as RawSnapshot;
+  const fromVersion: number = source.version;
+  if (typeof fromVersion !== 'number' || !isFinite(fromVersion) || Math.floor(fromVersion) !== fromVersion ||
+    fromVersion < 1) {
+    // 缺失 / 0 / 负数 / 小数 / 非数值统一按版本不兼容处理（与历史行为保持一致）
+    res.message = '索引缓存版本不兼容';
+    return res;
+  }
+  res.fromVersion = fromVersion;
+  if (!(targetVersion >= 1) || Math.floor(targetVersion) !== targetVersion) {
+    res.message = '索引缓存目标版本无效';
+    return res;
+  }
+  if (fromVersion > targetVersion) {
+    res.message = '索引缓存版本不兼容';
+    return res;
+  }
+  if (fromVersion === targetVersion) {
+    res.ok = true;
+    res.raw = raw;
+    return res;
+  }
+  let current: RawSnapshot = source;
+  let version: number = fromVersion;
+  while (version < targetVersion) {
+    let step: SnapshotMigration | null = null;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].fromVersion === version) {
+        step = steps[i];
+        break;
+      }
+    }
+    if (step === null) {
+      res.message = '缺少从 v' + version.toString() + ' 到 v' + (version + 1).toString() + ' 的索引缓存迁移步骤';
+      return res;
+    }
+    let nextObj: Object;
+    try {
+      nextObj = step.apply(current as Object);
+    } catch (error) {
+      res.message = '索引缓存迁移失败（v' + version.toString() + ' → v' + (version + 1).toString() + '）';
+      return res;
+    }
+    if (nextObj === null || nextObj === undefined || !isObjectEntry(nextObj) || Array.isArray(nextObj)) {
+      res.message = '索引缓存迁移结果无效（v' + (version + 1).toString() + '）';
+      return res;
+    }
+    const nextRaw: RawSnapshot = nextObj as RawSnapshot;
+    if (typeof nextRaw.version !== 'number' || nextRaw.version !== version + 1) {
+      res.message = '索引缓存迁移结果版本不是 v' + (version + 1).toString();
+      return res;
+    }
+    current = nextRaw;
+    version = nextRaw.version;
+  }
+  res.ok = true;
+  res.raw = current as Object;
+  res.migrated = true;
+  res.message = '索引缓存已从 v' + fromVersion.toString() + ' 迁移到 v' + targetVersion.toString();
+  return res;
 }
 
 // ------------------------------------------------------------------
@@ -393,32 +505,36 @@ export function sanitizeSnapshot(raw: RawSnapshot | null | undefined): SnapshotD
     return result;
   }
   const snapshot: RawSnapshot = raw as RawSnapshot;
-  if (snapshot.version !== SNAPSHOT_VERSION) {
+  // 版本迁移链：旧版本按注册步骤逐级升级；无步骤可用 / 版本超前 / 版本非法均按损坏隔离
+  const migrated: SnapshotMigrationResult = migrateSnapshot(snapshot as Object, SNAPSHOT_VERSION);
+  if (!migrated.ok) {
     result.ok = false;
-    result.message = '索引缓存版本不兼容';
+    result.message = migrated.message.length > 0 ? migrated.message : '索引缓存版本不兼容';
     return result;
   }
-  if (!Array.isArray(snapshot.roots) || !Array.isArray(snapshot.excludes) || !Array.isArray(snapshot.records) ||
-    !Array.isArray(snapshot.dirCaches)) {
+  result.migratedFrom = migrated.migrated ? migrated.fromVersion : 0;
+  const working: RawSnapshot = migrated.raw as RawSnapshot;
+  if (!Array.isArray(working.roots) || !Array.isArray(working.excludes) || !Array.isArray(working.records) ||
+    !Array.isArray(working.dirCaches)) {
     result.ok = false;
     result.message = '索引缓存结构不完整';
     return result;
   }
   const data: SnapshotData = new SnapshotData();
-  if (isFiniteNumber(snapshot.savedAt) && snapshot.savedAt > 0) {
-    data.savedAt = snapshot.savedAt;
+  if (isFiniteNumber(working.savedAt) && working.savedAt > 0) {
+    data.savedAt = working.savedAt;
   }
-  const rootIds: Set<string> = decodeRoots(snapshot.roots, data);
+  const rootIds: Set<string> = decodeRoots(working.roots, data);
   const rootPaths: Set<string> = new Set();
   for (let i = 0; i < data.roots.length; i++) {
     rootPaths.add(data.roots[i].path);
   }
-  decodeExcludes(snapshot.excludes, data);
-  decodeRecords(snapshot.records, rootIds, data);
-  decodeDirCaches(snapshot.dirCaches, rootPaths, data);
+  decodeExcludes(working.excludes, data);
+  decodeRecords(working.records, rootIds, data);
+  decodeDirCaches(working.dirCaches, rootPaths, data);
   // issues 缺失或不是数组时按空列表处理（兼容未写入异常列表的旧快照）
-  if (Array.isArray(snapshot.issues)) {
-    decodeIssues(snapshot.issues, rootIds, data);
+  if (Array.isArray(working.issues)) {
+    decodeIssues(working.issues, rootIds, data);
   }
   result.ok = true;
   result.data = data;

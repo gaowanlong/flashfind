@@ -16,7 +16,8 @@ import {
   ScanReport,
   SaveStatus,
   SearchRequest,
-  SearchResult
+  SearchResult,
+  cloneIssue
 } from '../core/Models';
 import { SearchControl, SearchIndex } from '../core/SearchIndex';
 import { ExcludeMatcher, DEFAULT_EXCLUDES, normalizeExcludeRule } from '../core/ExcludeRules';
@@ -271,6 +272,13 @@ export class IndexService {
           '索引缓存中发现 ' + load.droppedEntries.toString() + ' 条无效或重复条目，已自动忽略并继续使用其余索引',
           '', '本次启动后的保存会写回修复后的快照'));
       }
+      if (!init.cacheCorrupted && load.migratedFrom > 0) {
+        // 旧版本快照已按迁移链升级：写回新格式，避免每次启动重复迁移
+        changed = true;
+        this.pushIssue(new IndexIssue('migrate_' + Date.now().toString(36), Date.now(), IssueCode.CACHE_REPAIRED,
+          this.persistence.getPath(),
+          '索引缓存已从旧版本（v' + load.migratedFrom.toString() + '）自动迁移到当前格式', '', ''));
+      }
     } else if (load.corrupted) {
       init.cacheCorrupted = true;
       init.cacheMessage = load.message;
@@ -403,9 +411,13 @@ export class IndexService {
     return this.excludes.slice();
   }
 
-  /** 最新的异常在前 */
+  /** 最新的异常在前；返回逐条克隆的副本，调用方修改返回值不影响内部状态（P2-4） */
   getIssues(): IndexIssue[] {
-    return this.issues.slice().reverse();
+    const out: IndexIssue[] = [];
+    for (let i = this.issues.length - 1; i >= 0; i--) {
+      out.push(cloneIssue(this.issues[i]));
+    }
+    return out;
   }
 
   getStats(): IndexStats {
@@ -1803,17 +1815,27 @@ export class IndexService {
     return this.lastSaveOk;
   }
 
+  /**
+   * 构建待持久化的快照（P2-4）：
+   * - roots / issues 深拷贝，避免后台写盘或调用方修改影响内部状态；
+   * - records 只读引用（records 规模可达数十万，逐条克隆成本过高；仅用于同步序列化，不得修改）；
+   * - dirCaches 浅拷贝数组（条目本身只读）。
+   */
   private buildSnapshot(): PersistedSnapshot {
     const snapshot: PersistedSnapshot = new PersistedSnapshot();
-    snapshot.roots = this.roots;
-    snapshot.excludes = this.excludes;
+    snapshot.roots = this.getRoots();
+    snapshot.excludes = this.excludes.slice();
     snapshot.records = this.index.exportRecords();
     const caches: DirCacheEntry[] = [];
     this.dirCaches.forEach((entry: DirCacheEntry) => {
       caches.push(entry);
     });
     snapshot.dirCaches = caches;
-    snapshot.issues = this.issues;
+    const issuesCopy: IndexIssue[] = [];
+    for (let i = 0; i < this.issues.length; i++) {
+      issuesCopy.push(cloneIssue(this.issues[i]));
+    }
+    snapshot.issues = issuesCopy;
     return snapshot;
   }
 }

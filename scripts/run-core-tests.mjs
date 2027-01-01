@@ -4941,6 +4941,172 @@ test('Diagnostics：纯函数不改入参；500 条异常 + 200 个位置生成�
   console.log(`    · Diagnostics：2,000 次诊断信息生成（200 位置 + 500 异常）${ms} ms`);
 });
 
+// ---------- 快照版本迁移链与副本安全（core/SnapshotSchema.migrateSnapshot / Models.cloneIssue，P2-3 + P2-4） ----------
+const mig = (from, fn) => new SC.SnapshotMigration(from, fn);
+const bump = (toVersion, extra) => (raw) => Object.assign({}, raw, { version: toVersion }, extra || {});
+
+test('SnapshotSchema.migrateSnapshot：版本边界 / 非法入参 / 版本超前', () => {
+  eq(SC.SNAPSHOT_VERSION, 1);
+  ok(Array.isArray(SC.SNAPSHOT_MIGRATIONS));
+  const good = validSnapshot();
+  const same = SC.migrateSnapshot(good, 1);
+  eq(same.ok, true);
+  eq(same.migrated, false, '同版本不迁移');
+  eq(same.fromVersion, 1);
+  eq(same.raw, good, '同版本返回原对象');
+  eq(SC.migrateSnapshot(good, 1).message, '');
+  // 无注册步骤时升级目标版本失败并说明缺失步骤
+  const need = SC.migrateSnapshot(good, 2);
+  eq(need.ok, false);
+  eq(need.message, '缺少从 v1 到 v2 的索引缓存迁移步骤');
+  eq(need.raw, null);
+  // 非法快照对象
+  for (const bad of [null, undefined, 1, 'x', []]) {
+    const r = SC.migrateSnapshot(bad, 1);
+    eq(r.ok, false, '非法快照应失败: ' + String(bad));
+    eq(r.message, '索引缓存无法解析');
+  }
+  // 版本非法（缺失 / 0 / 负 / 小数 / NaN / 字符串）
+  for (const badVer of [undefined, 0, -1, 1.5, NaN, '1', null]) {
+    const r = SC.migrateSnapshot(Object.assign({}, good, { version: badVer }), 1);
+    eq(r.ok, false, '非法版本应失败: ' + String(badVer));
+    eq(r.message, '索引缓存版本不兼容');
+  }
+  // 版本超前（旧程序读到新版本快照）与目标版本非法
+  eq(SC.migrateSnapshot(Object.assign({}, good, { version: 2 }), 1).message, '索引缓存版本不兼容');
+  eq(SC.migrateSnapshot(good, 0).message, '索引缓存目标版本无效');
+  eq(SC.migrateSnapshot(good, 1.5).message, '索引缓存目标版本无效');
+});
+
+test('SnapshotSchema.migrateSnapshot：v1→v2→v3 链式迁移（步骤乱序、记录调用顺序、不改入参）', () => {
+  const calls = [];
+  const steps = [
+    mig(2, (raw) => {
+      calls.push('v2->v3');
+      return bump(3, { fromV2: true })(raw);
+    }),
+    mig(1, (raw) => {
+      calls.push('v1->v2');
+      eq(raw.version, 1, '第一步收到 v1 原始对象');
+      return bump(2, { fromV1: true })(raw);
+    })
+  ];
+  const original = Object.assign({}, validSnapshot(), { marker: 'keep' });
+  const before = JSON.stringify(original);
+  const r = SC.migrateSnapshot(original, 3, steps);
+  eq(r.ok, true);
+  deepEq(calls, ['v1->v2', 'v2->v3'], '按版本从低到高依次执行，与注册顺序无关');
+  eq(r.migrated, true);
+  eq(r.fromVersion, 1);
+  eq(r.raw.version, 3);
+  eq(r.raw.fromV1, true);
+  eq(r.raw.fromV2, true);
+  eq(r.raw.marker, 'keep', '迁移保留原字段');
+  eq(r.message, '索引缓存已从 v1 迁移到 v3');
+  eq(JSON.stringify(original), before, '不修改传入的原始对象');
+  // 已是目标版本时不调用任何步骤
+  calls.length = 0;
+  const already = SC.migrateSnapshot(Object.assign({}, original, { version: 3 }), 3, steps);
+  eq(already.ok, true);
+  eq(already.migrated, false);
+  deepEq(calls, []);
+});
+
+test('SnapshotSchema.migrateSnapshot：缺步骤 / 步骤抛错 / 结果无效 / 重复步骤取首个', () => {
+  const original = validSnapshot();
+  // 只有第一步缺第二步
+  const partial = SC.migrateSnapshot(original, 3, [mig(1, bump(2))]);
+  eq(partial.ok, false);
+  eq(partial.message, '缺少从 v2 到 v3 的索引缓存迁移步骤');
+  // 步骤抛异常
+  const thrown = SC.migrateSnapshot(original, 2, [mig(1, () => {
+    throw new Error('boom');
+  })]);
+  eq(thrown.ok, false);
+  eq(thrown.message, '索引缓存迁移失败（v1 → v2）');
+  // 步骤返回非对象 / null / 数组
+  for (const bad of [null, undefined, 42, 'x', []]) {
+    const r = SC.migrateSnapshot(original, 2, [mig(1, () => bad)]);
+    eq(r.ok, false, '步骤结果无效: ' + String(bad));
+    eq(r.message, '索引缓存迁移结果无效（v2）');
+  }
+  // 步骤未把 version 递增（原样返回 / 跳级 / 回退 / 非数值）
+  for (const badVer of [1, 3, 0, '2', undefined]) {
+    const r = SC.migrateSnapshot(original, 2, [mig(1, (raw) => Object.assign({}, raw, { version: badVer }))]);
+    eq(r.ok, false, '步骤版本错误: ' + String(badVer));
+    eq(r.message, '索引缓存迁移结果版本不是 v2');
+  }
+  // 同一 fromVersion 多个步骤：取注册顺序中的第一个
+  const first = SC.migrateSnapshot(original, 2, [mig(1, bump(2, { winner: 'first' })), mig(1, bump(2, { winner: 'second' }))]);
+  eq(first.ok, true);
+  eq(first.raw.winner, 'first');
+});
+
+test('SnapshotSchema：旧版本快照解码集成 migratedFrom，版本非法按损坏隔离', () => {
+  const okRes = decodeSnap(validSnapshot());
+  eq(okRes.ok, true);
+  eq(okRes.migratedFrom, 0, '当前版本快照不迁移');
+  const badVer = decodeSnap(Object.assign(validSnapshot(), { version: 0 }));
+  eq(badVer.ok, false);
+  eq(badVer.message, '索引缓存版本不兼容');
+  const future = decodeSnap(Object.assign(validSnapshot(), { version: 2 }));
+  eq(future.ok, false);
+  eq(future.message, '索引缓存版本不兼容');
+  const noVer = validSnapshot();
+  delete noVer.version;
+  eq(decodeSnap(noVer).message, '索引缓存版本不兼容');
+  const brokenStruct = decodeSnap(Object.assign(validSnapshot(), { roots: 'x' }));
+  eq(brokenStruct.ok, false);
+  eq(brokenStruct.message, '索引缓存结构不完整');
+});
+
+test('SnapshotSchema.migrateSnapshot：20,000 次两步迁移性能（约 < 500 ms）', () => {
+  const steps = [mig(1, bump(2, { a: 1 })), mig(2, bump(3, { b: 2 }))];
+  const src = Object.assign({}, validSnapshot(), { version: 1 });
+  const t0 = Date.now();
+  let last = null;
+  for (let i = 0; i < 20000; i++) {
+    last = SC.migrateSnapshot(src, 3, steps);
+  }
+  const ms = Date.now() - t0;
+  eq(last.ok, true);
+  eq(last.raw.version, 3);
+  eq(last.raw.a, 1);
+  eq(last.raw.b, 2);
+  ok(ms < 500, '20,000 次两步迁移耗时 ' + ms + ' ms 超阈值');
+  console.log(`    · SnapshotSchema：20,000 次 v1→v3 两步迁移 ${ms} ms`);
+});
+
+test('Models.cloneIssue：逐字段深拷贝，修改副本不影响原对象', () => {
+  const orig = new M.IndexIssue('i1', 1700000000000, M.IssueCode.PERMISSION_DENIED, '/p/a.txt', '需要重新授权', 'r1', 'EACCES');
+  const copy = M.cloneIssue(orig);
+  ok(copy !== orig, '必须是新对象');
+  eq(copy.id, 'i1');
+  eq(copy.time, 1700000000000);
+  eq(copy.code, M.IssueCode.PERMISSION_DENIED);
+  eq(copy.path, '/p/a.txt');
+  eq(copy.message, '需要重新授权');
+  eq(copy.rootId, 'r1');
+  eq(copy.detail, 'EACCES');
+  copy.message = '已修改';
+  copy.code = M.IssueCode.IO_ERROR;
+  copy.detail = '';
+  eq(orig.message, '需要重新授权', '修改副本不影响原对象');
+  eq(orig.code, M.IssueCode.PERMISSION_DENIED);
+  eq(orig.detail, 'EACCES');
+  const def = M.cloneIssue(new M.IndexIssue('i2', 0, M.IssueCode.IO_ERROR, '', '', ''));
+  eq(def.detail, '', 'detail 默认空串');
+  // 批量克隆 5,000 条性能
+  const list = [];
+  for (let i = 0; i < 5000; i++) list.push(orig);
+  const t0 = Date.now();
+  const cloned = list.map((it) => M.cloneIssue(it));
+  const ms = Date.now() - t0;
+  ok(cloned.length === 5000 && cloned[0] !== orig);
+  ok(ms < 200, '5,000 条克隆耗时 ' + ms + ' ms 超阈值');
+  console.log(`    · Models.cloneIssue：5,000 条克隆 ${ms} ms`);
+});
+
 // ---------- 输出 ----------
 await Promise.all(pendingTests);
 const total = passed + failures.length;
