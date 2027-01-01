@@ -1,12 +1,20 @@
-import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { DirCacheEntry, FileRecord, IndexIssue, IndexRoot, IssueCode, ScanPhase, ScanProgress } from '../core/Models';
 import { ExcludeMatcher } from '../core/ExcludeRules';
 import { isSafeEntryName, joinPath, makeFileRecord } from '../core/FileClassifier';
+import { ScanBudget } from '../core/ScanBudget';
+import { MAX_SCAN_DEPTH, MAX_SCAN_ISSUES, MAX_SCAN_RECORDS } from '../core/Limits';
+import {
+  errorCodeOf,
+  errorMessageOf,
+  issueCodeForError,
+  issueCodeFromNumber,
+  scanFatalMessage,
+  scanIssueMessage
+} from '../core/FileErrors';
+import { ScanCancelToken } from '../core/ScanControl';
 
 const STAT_CHUNK: number = 32;
-const MAX_DEPTH: number = 40;
-const MAX_ISSUES: number = 40;
 const YIELD_INTERVAL_MS: number = 12;
 const PROGRESS_INTERVAL_MS: number = 70;
 const SIG_SEP: string = '\u0001';
@@ -27,13 +35,20 @@ export class ScanRequest {
   /** true = 忽略缓存并重新枚举全部目录（首次索引 / 重建索引 / 排除规则变化后） */
   full: boolean;
   hooks: ScanHooks;
+  /** 本次扫描最多收录的条目数（默认 MAX_SCAN_RECORDS；超出登记 SCAN_LIMIT 并停止收录） */
+  maxRecords: number;
+  /** 取消令牌：在每个目录入口与每个条目分块前检查；为 null 表示本次扫描不可取消 */
+  cancel: ScanCancelToken | null;
 
-  constructor(root: IndexRoot, rules: string[], dirCache: Map<string, DirCacheEntry>, full: boolean, hooks: ScanHooks) {
+  constructor(root: IndexRoot, rules: string[], dirCache: Map<string, DirCacheEntry>, full: boolean, hooks: ScanHooks,
+    maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
     this.root = root;
     this.rules = rules;
     this.dirCache = dirCache;
     this.full = full;
     this.hooks = hooks;
+    this.maxRecords = maxRecords;
+    this.cancel = cancel;
   }
 }
 
@@ -47,6 +62,13 @@ export class ScanOutput {
   removedPaths: string[] = [];
   removedPrefixes: string[] = [];
   cache: Map<string, DirCacheEntry> = new Map();
+  /** 本次扫描是否因达到条目上限而提前停止收录 */
+  capped: boolean = false;
+  /**
+   * 本次扫描是否在枚举阶段被取消：为 true 时 upserts / removedPaths / removedPrefixes / cache / issues
+   * 均为空，调用方不得应用任何部分结果（旧索引、缓存与异常列表保持原状）
+   */
+  cancelled: boolean = false;
   dirsVisited: number = 0;
   dirsSkipped: number = 0;
   recordsSeen: number = 0;
@@ -82,6 +104,10 @@ class ScanState {
   dirsSkipped: number = 0;
   filesSeen: number = 0;
   recordsSeen: number = 0;
+  budget: ScanBudget;
+  cancel: ScanCancelToken | null;
+  capped: boolean = false;
+  cancelled: boolean = false;
   fatal: boolean = false;
   fatalCode: IssueCode = IssueCode.IO_ERROR;
   fatalMessage: string = '';
@@ -91,58 +117,33 @@ class ScanState {
   currentPath: string = '';
 
   constructor(root: IndexRoot, matcher: ExcludeMatcher, oldCache: Map<string, DirCacheEntry>, full: boolean,
-    hooks: ScanHooks) {
+    hooks: ScanHooks, maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
     this.root = root;
     this.matcher = matcher;
     this.oldCache = oldCache;
     this.full = full;
     this.hooks = hooks;
+    this.cancel = cancel;
+    this.budget = new ScanBudget(maxRecords);
     this.startedAt = Date.now();
     this.lastYieldAt = this.startedAt;
     this.lastProgressAt = 0;
   }
 }
 
-function errorCode(error: Object): number {
-  const err: BusinessError = error as BusinessError;
-  return err.code === undefined ? -1 : err.code;
-}
-
-function errorMessage(error: Object): string {
-  const err: BusinessError = error as BusinessError;
-  return err.message === undefined ? '' : err.message;
-}
-
-function mapErrorCode(error: Object): IssueCode {
-  const code: number = errorCode(error);
-  // 201：权限校验失败；13900012：Permission denied；13900001：Operation not permitted
-  if (code === 201 || code === 13900012 || code === 13900001) {
-    return IssueCode.PERMISSION_DENIED;
+/**
+ * 取消检查点：令牌已请求取消时把本次扫描标记为 cancelled 并返回 true。
+ * 已标记取消后直接短路返回 true，不再访问令牌，保证后续每一层递归都能立即退出。
+ */
+function checkCancelled(state: ScanState): boolean {
+  if (state.cancelled) {
+    return true;
   }
-  if (code === 13900002) {
-    return IssueCode.NOT_FOUND;
+  if (state.cancel !== null && state.cancel.abortAtCheckpoint(Date.now())) {
+    state.cancelled = true;
+    return true;
   }
-  return IssueCode.IO_ERROR;
-}
-
-function issueFor(code: IssueCode): string {
-  if (code === IssueCode.PERMISSION_DENIED) {
-    return '没有访问权限，已跳过该目录';
-  }
-  if (code === IssueCode.NOT_FOUND) {
-    return '目录不存在或已被移动';
-  }
-  return '读取失败，已跳过该目录';
-}
-
-function fatalMessageFor(root: IndexRoot, code: IssueCode): string {
-  if (code === IssueCode.PERMISSION_DENIED) {
-    return '无法访问「' + root.name + '」：没有读取权限，请重新授权';
-  }
-  if (code === IssueCode.NOT_FOUND) {
-    return '索引位置「' + root.name + '」不存在或已被移动';
-  }
-  return '无法读取「' + root.name + '」，请检查目录是否可访问';
+  return false;
 }
 
 function nextIssueId(): string {
@@ -151,7 +152,7 @@ function nextIssueId(): string {
 }
 
 function addIssue(state: ScanState, code: IssueCode, path: string, message: string, detail: string): void {
-  if (state.issues.length >= MAX_ISSUES) {
+  if (state.issues.length >= MAX_SCAN_ISSUES) {
     state.suppressedIssues++;
     return;
   }
@@ -203,8 +204,8 @@ async function statChild(parentPath: string, name: string): Promise<ChildStat> {
     result.mtime = st.mtime * 1000;
   } catch (error) {
     result.ok = false;
-    result.code = errorCode(error);
-    result.message = errorMessage(error);
+    result.code = errorCodeOf(error);
+    result.message = errorMessageOf(error);
   }
   return result;
 }
@@ -235,12 +236,23 @@ export class FileSystemScanner {
   static async scan(request: ScanRequest): Promise<ScanOutput> {
     const startedAt: number = Date.now();
     const matcher: ExcludeMatcher = new ExcludeMatcher(request.rules);
-    const state: ScanState = new ScanState(request.root, matcher, request.dirCache, request.full, request.hooks);
+    const state: ScanState = new ScanState(request.root, matcher, request.dirCache, request.full, request.hooks,
+      request.maxRecords, request.cancel);
     const output: ScanOutput = new ScanOutput();
     output.rootId = request.root.id;
     output.full = request.full;
 
     await FileSystemScanner.scanDirectory(request.root.path, request.root.name, -1, 0, state);
+
+    if (state.cancelled) {
+      // 用户取消：丢弃全部部分结果（不输出 upserts / removals / cache / issues），由调用方保留旧索引
+      output.cancelled = true;
+      output.dirsVisited = state.dirsVisited;
+      output.dirsSkipped = state.dirsSkipped;
+      output.recordsSeen = state.recordsSeen;
+      output.durationMs = Math.max(0, Date.now() - startedAt);
+      return output;
+    }
 
     if (state.suppressedIssues > 0) {
       state.issues.push(new IndexIssue(nextIssueId(), Date.now(), IssueCode.SCAN_LIMIT, request.root.path,
@@ -254,6 +266,7 @@ export class FileSystemScanner {
     output.removedPaths = state.removedPaths;
     output.removedPrefixes = state.removedPrefixes;
     output.cache = state.newCache;
+    output.capped = state.capped;
     if (!state.full) {
       copyPreservedCache(state, output);
     }
@@ -267,7 +280,11 @@ export class FileSystemScanner {
 
   private static async scanDirectory(path: string, name: string, preMtime: number, depth: number,
     state: ScanState): Promise<void> {
-    if (depth > MAX_DEPTH) {
+    // 目录入口检查点：取消请求在这里生效，已处理完的目录结果随整体结果一起丢弃
+    if (checkCancelled(state)) {
+      return;
+    }
+    if (depth > MAX_SCAN_DEPTH) {
       addIssue(state, IssueCode.SCAN_LIMIT, path, '目录层级过深，已跳过该分支', '');
       return;
     }
@@ -289,14 +306,14 @@ export class FileSystemScanner {
         }
         dirMtime = dirStat.mtime * 1000;
       } catch (error) {
-        const code: IssueCode = mapErrorCode(error);
+        const code: IssueCode = issueCodeForError(error);
         if (depth === 0) {
           state.fatal = true;
           state.fatalCode = code;
-          state.fatalMessage = fatalMessageFor(state.root, code);
+          state.fatalMessage = scanFatalMessage(state.root.name, code);
         }
-        addIssue(state, code, path, depth === 0 ? fatalMessageFor(state.root, code) : issueFor(code),
-          errorMessage(error));
+        addIssue(state, code, path, depth === 0 ? scanFatalMessage(state.root.name, code) : scanIssueMessage(code),
+          errorMessageOf(error));
         if (!state.full) {
           state.preservedPrefixes.push(path);
         }
@@ -318,7 +335,7 @@ export class FileSystemScanner {
           continue;
         }
         await FileSystemScanner.scanDirectory(childPath, childName, -1, depth + 1, state);
-        if (state.fatal) {
+        if (state.fatal || state.capped || state.cancelled) {
           return;
         }
       }
@@ -331,14 +348,14 @@ export class FileSystemScanner {
     try {
       rawNames = await fs.listFile(path);
     } catch (error) {
-      const code: IssueCode = mapErrorCode(error);
+      const code: IssueCode = issueCodeForError(error);
       if (depth === 0) {
         state.fatal = true;
         state.fatalCode = code;
-        state.fatalMessage = fatalMessageFor(state.root, code);
+        state.fatalMessage = scanFatalMessage(state.root.name, code);
       }
-      addIssue(state, code, path, depth === 0 ? fatalMessageFor(state.root, code) : issueFor(code),
-        errorMessage(error));
+      addIssue(state, code, path, depth === 0 ? scanFatalMessage(state.root.name, code) : scanIssueMessage(code),
+        errorMessageOf(error));
       if (!state.full) {
         state.preservedPrefixes.push(path);
       }
@@ -366,6 +383,10 @@ export class FileSystemScanner {
     const childDirMtimes: Map<string, number> = new Map();
 
     for (let offset = 0; offset < names.length; offset += STAT_CHUNK) {
+      // 条目分块检查点：大目录每 32 个条目响应一次取消请求
+      if (checkCancelled(state)) {
+        return;
+      }
       const chunk: string[] = [];
       for (let i = offset; i < names.length && i < offset + STAT_CHUNK; i++) {
         if (isSafeEntryName(names[i])) {
@@ -390,8 +411,8 @@ export class FileSystemScanner {
               state.preservedPrefixes.push(childPath);
             }
           } else {
-            addIssue(state, mapErrorCodeFromCode(st.code), childPath, issueFor(mapErrorCodeFromCode(st.code)),
-              st.message);
+            const childCode: IssueCode = issueCodeFromNumber(st.code);
+            addIssue(state, childCode, childPath, scanIssueMessage(childCode), st.message);
           }
           continue;
         }
@@ -401,6 +422,13 @@ export class FileSystemScanner {
         }
         if (st.isDir && state.matcher.isDirExcluded(childPath, st.name)) {
           continue;
+        }
+        if (!state.budget.tryAccept(1)) {
+          state.capped = true;
+          addIssue(state, IssueCode.SCAN_LIMIT, path,
+            '索引条目已达上限（' + state.budget.limit.toString() + ' 条），其余项目未收录；可在索引设置中排除部分目录后重新扫描',
+            '');
+          return;
         }
         currentNames.push(st.name);
         currentNameSet.add(st.name);
@@ -423,7 +451,7 @@ export class FileSystemScanner {
       }
       emitProgress(state, false);
       await yieldToUi(state);
-      if (state.fatal) {
+      if (state.fatal || state.capped || state.cancelled) {
         return;
       }
     }
@@ -462,7 +490,7 @@ export class FileSystemScanner {
       const childMtime: number | undefined = childDirMtimes.get(dirName);
       const knownMtime: number = childMtime === undefined ? -1 : childMtime;
       await FileSystemScanner.scanDirectory(childPath, dirName, knownMtime, depth + 1, state);
-      if (state.fatal) {
+      if (state.fatal || state.capped || state.cancelled) {
         return;
       }
     }
@@ -470,12 +498,3 @@ export class FileSystemScanner {
   }
 }
 
-function mapErrorCodeFromCode(code: number): IssueCode {
-  if (code === 201 || code === 13900012 || code === 13900001) {
-    return IssueCode.PERMISSION_DENIED;
-  }
-  if (code === 13900002) {
-    return IssueCode.NOT_FOUND;
-  }
-  return IssueCode.IO_ERROR;
-}

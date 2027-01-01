@@ -11,7 +11,7 @@ import {
   IssueCode,
   ParsedQuery,
   RootStatus,
-  SEARCH_LIMIT,
+  ScanPhase,
   ScanProgress,
   ScanReport,
   SearchFilters,
@@ -23,8 +23,24 @@ import {
   TimeFilter
 } from '../core/Models';
 import { parseQuery } from '../core/QueryParser';
-import { formatNumber, friendlyPath } from '../core/Formatters';
+import { SEARCH_LIMIT } from '../core/Limits';
+import { formatNumber, formatSize, friendlyPath } from '../core/Formatters';
 import { renameSelectionEnd, validateNewName } from '../core/RenameRules';
+import { copyPercent } from '../core/RenameJournal';
+import {
+  KeyAction,
+  KeyContext,
+  KeyInput,
+  KeySource,
+  KeyToken,
+  routeKey
+} from '../core/KeyRouting';
+import {
+  ScanCancelToken,
+  ScanStopSummary,
+  describeScanStop,
+  isLargeScan
+} from '../core/ScanControl';
 import { Notice, NoticeAction, NoticeTone } from '../common/Notice';
 import {
   C_ACCENT,
@@ -43,6 +59,8 @@ import {
   C_ON_ACCENT,
   C_OVERLAY,
   C_RED,
+  C_RED_BG,
+  C_RED_BORDER,
   C_SHADOW_CARD,
   C_SHADOW_FLOAT,
   C_SURFACE,
@@ -53,7 +71,14 @@ import {
   RENAME_INPUT_ID,
   SEARCH_INPUT_ID
 } from '../common/Theme';
-import { AddRootResult, IndexService, InitResult, RenameResult } from '../services/IndexService';
+import {
+  AddRootResult,
+  IndexService,
+  InitResult,
+  MutationResult,
+  RenameCopyHooks,
+  RenameResult
+} from '../services/IndexService';
 import { ScanHooks } from '../services/FileSystemScanner';
 import { PermissionService } from '../services/PermissionService';
 import { ActionResult, FileActions } from '../services/FileActions';
@@ -71,6 +96,8 @@ import { SettingsPanel } from '../components/SettingsPanel';
 
 const SEARCH_DEBOUNCE_MS: number = 110;
 const CLOCK_TICK_MS: number = 30000;
+/** 索引条目数不超过该值时同步检索（结果当帧生效）；超过后走协作式异步检索，分片让出 UI 线程 */
+const SYNC_SEARCH_MAX_RECORDS: number = 4000;
 const SIDEBAR_WIDTH: number = 240;
 const DETAIL_WIDTH: number = 376;
 
@@ -117,6 +144,8 @@ struct Index {
   @State scanning: boolean = false;
   @State scanningRootId: string = '';
   @State progress: ScanProgress | null = null;
+  /** 用户已点击「停止」更新索引，等待扫描循环在检查点响应 */
+  @State scanCancelRequested: boolean = false;
   @State nowMs: number = Date.now();
   @State ready: boolean = false;
 
@@ -133,8 +162,18 @@ struct Index {
   @State renameError: string = '';
   @State renameBusy: boolean = false;
   @State renameFocused: boolean = false;
+  // 系统拒绝直接改名时会退化为复制 + 删除原文件：展示复制进度并允许取消
+  @State renameCopying: boolean = false;
+  @State renameCopyDone: number = 0;
+  @State renameCopyTotal: number = 0;
+  @State renameCancelRequested: boolean = false;
 
   private service: IndexService | null = null;
+  private searchSeq: number = 0;
+  /** 当前这轮批量扫描的取消令牌（未扫描时为 null） */
+  private scanToken: ScanCancelToken | null = null;
+  /** 搜索框内是否存在非空文本选区（决定搜索框来源的 Ctrl+C 是复制文本还是复制文件） */
+  private searchTextSelected: boolean = false;
   private abilityContext: common.UIAbilityContext | null = null;
   private debounceTimer: number = -1;
   private clockTimer: number = -1;
@@ -152,6 +191,10 @@ struct Index {
       }
       this.abilityContext = host as common.UIAbilityContext;
       this.service = new IndexService(this.abilityContext);
+      // 后台保存结束（成功或失败）后刷新保存状态，及时更新「索引未能写入缓存」横幅
+      this.service.setOnSaveSettled(() => {
+        this.refreshFromService();
+      });
       this.appearance = AppearanceService.load(this.abilityContext);
     } catch (error) {
       this.extraNotices = [new Notice('env_fail', NoticeTone.ERROR, '无法获取应用上下文',
@@ -174,6 +217,15 @@ struct Index {
       clearInterval(this.clockTimer);
       this.clockTimer = -1;
     }
+    const svc: IndexService | null = this.service;
+    if (svc !== null) {
+      // 页面销毁前把仍在去抖等待中的修改立即写入磁盘
+      svc.flushSave().then((saved: boolean) => {
+        // 退出路径无需界面反馈，保存状态已由服务记录
+      }).catch((error: BusinessError) => {
+        // 写入异常已在服务内回填 lastSaveOk，不向上抛出
+      });
+    }
   }
 
   private async initialize(): Promise<void> {
@@ -183,6 +235,14 @@ struct Index {
     }
     try {
       const init: InitResult = await svc.init();
+      if (init.busy) {
+        // 极罕见：初始化被其它操作占用；界面保持可用，提示稍后重试，不自动扫描
+        this.refreshFromService();
+        this.runSearch();
+        this.ready = true;
+        this.toast(init.message.length > 0 ? init.message : '索引服务正忙，请稍后重试');
+        return;
+      }
       this.refreshFromService();
       this.runSearch();
       this.ready = true;
@@ -293,8 +353,34 @@ struct Index {
     filters.sortBy = this.sortBy;
     filters.sortDesc = this.sortDesc;
     filters.limit = SEARCH_LIMIT;
+    const request: SearchRequest = new SearchRequest(parsed, filters, now);
 
-    const result: SearchResult = svc.search(new SearchRequest(parsed, filters, now));
+    // 每次检索递增序号：旧检索的异步结果到达时序号已变，直接丢弃，避免旧结果覆盖新输入
+    this.searchSeq++;
+    const seq: number = this.searchSeq;
+    if (svc.getStats().total <= SYNC_SEARCH_MAX_RECORDS) {
+      const result: SearchResult = svc.search(request);
+      this.applySearchResult(result, parsed, seq);
+      return;
+    }
+    try {
+      svc.searchAsync(request, () => seq !== this.searchSeq).then((result: SearchResult | null) => {
+        if (result === null) {
+          return;
+        }
+        this.applySearchResult(result, parsed, seq);
+      }).catch((error: BusinessError) => {
+        // 异步检索异常：保留上一次结果，不打断输入
+      });
+    } catch (error) {
+      // 启动异步检索失败时忽略，下一次输入会重新触发
+    }
+  }
+
+  private applySearchResult(result: SearchResult, parsed: ParsedQuery, seq: number): void {
+    if (seq !== this.searchSeq) {
+      return;
+    }
     this.hits = result.hits;
     this.total = result.total;
     this.elapsedMs = result.elapsedMs;
@@ -360,6 +446,7 @@ struct Index {
       this.debounceTimer = -1;
     }
     this.query = '';
+    this.searchTextSelected = false;
     this.matchPath = false;
     this.kindFilter = FileKind.ANY;
     this.timeFilter = TimeFilter.ANY;
@@ -534,6 +621,22 @@ struct Index {
     return validateNewName(this.renameValue, target.name).length === 0;
   }
 
+  private renameCopyPercent(): number {
+    return copyPercent(this.renameCopyDone, this.renameCopyTotal);
+  }
+
+  /** 复制回退进行中的提示文案：进度百分比 + 已复制 / 总量 */
+  private renameCopyHint(): string {
+    const pct: number = this.renameCopyPercent();
+    const total: number = this.renameCopyTotal;
+    const done: number = this.renameCopyDone;
+    if (total <= 0) {
+      return '系统授权不支持直接改名，正在创建新文件… ' + pct.toString() + '%';
+    }
+    return '系统授权不支持直接改名，正在复制为新文件 ' + pct.toString() + '%（' +
+      formatSize(done, false) + ' / ' + formatSize(total, false) + '）';
+  }
+
   private async confirmRename(): Promise<void> {
     const svc: IndexService | null = this.service;
     const target: FileRecord | null = this.renameTarget;
@@ -548,8 +651,30 @@ struct Index {
     }
     this.renameBusy = true;
     this.renameError = '';
+    this.renameCopying = false;
+    this.renameCopyDone = 0;
+    this.renameCopyTotal = 0;
+    this.renameCancelRequested = false;
+    // 复制回退可能持续较久（大文件）：把进度与取消接入弹窗
+    const hooks: RenameCopyHooks = new RenameCopyHooks();
+    hooks.onCopyStart = (total: number): void => {
+      this.renameCopyTotal = total;
+      this.renameCopyDone = 0;
+      this.renameCopying = true;
+    };
+    hooks.onCopyProgress = (copied: number, total: number): void => {
+      this.renameCopyDone = copied;
+      if (total > 0) {
+        this.renameCopyTotal = total;
+      }
+    };
+    hooks.isCancelled = (): boolean => {
+      return this.renameCancelRequested;
+    };
     try {
-      const res: RenameResult = await svc.renameRecord(target.path, newName);
+      const res: RenameResult = await svc.renameRecord(target.path, newName, hooks);
+      this.renameCopying = false;
+      this.renameCancelRequested = false;
       if (!res.ok) {
         this.renameError = res.message.length > 0 ? res.message : '重命名失败，请稍后重试';
         return;
@@ -566,6 +691,8 @@ struct Index {
         this.toast(res.message);
       } else if (!res.saved) {
         this.toast('已重命名为「' + newName + '」，但索引缓存写入失败，重启后请按 F5 刷新');
+      } else if (res.usedCopyFallback) {
+        this.toast('已重命名为「' + newName + '」（已复制为新文件，修改时间已更新）');
       } else {
         this.toast('已重命名为「' + newName + '」');
       }
@@ -574,6 +701,8 @@ struct Index {
       this.renameError = '重命名失败：' + (err.message !== undefined && err.message.length > 0 ? err.message : '未知错误');
     } finally {
       this.renameBusy = false;
+      this.renameCopying = false;
+      this.renameCancelRequested = false;
     }
   }
 
@@ -603,122 +732,158 @@ struct Index {
     return false;
   }
 
-  /** 搜索框与根容器共用的按键处理；返回 true 表示已消费该事件 */
-  private handleKey(event: KeyEvent): boolean {
+  /** 清空搜索词并立即刷新（Esc 在非模态状态下的行为） */
+  private clearQuery(): void {
+    if (this.debounceTimer >= 0) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = -1;
+    }
+    this.query = '';
+    this.searchTextSelected = false;
+    this.queryErrors = [];
+    this.runSearch();
+  }
+
+  /** 把系统 KeyCode 归一化为路由层使用的逻辑按键令牌 */
+  private keyTokenOf(code: number): KeyToken {
+    if (code === KeyCode.KEYCODE_K) {
+      return KeyToken.K;
+    }
+    if (code === KeyCode.KEYCODE_C) {
+      return KeyToken.C;
+    }
+    if (code === KeyCode.KEYCODE_F2) {
+      return KeyToken.F2;
+    }
+    if (code === KeyCode.KEYCODE_F5) {
+      return KeyToken.F5;
+    }
+    if (code === KeyCode.KEYCODE_ESCAPE) {
+      return KeyToken.ESCAPE;
+    }
+    if (code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER) {
+      return KeyToken.ENTER;
+    }
+    if (code === KeyCode.KEYCODE_DPAD_DOWN) {
+      return KeyToken.DOWN;
+    }
+    if (code === KeyCode.KEYCODE_DPAD_UP) {
+      return KeyToken.UP;
+    }
+    return KeyToken.OTHER;
+  }
+
+  /**
+   * 搜索框与根容器共用的按键处理；返回 true 表示已消费该事件（调用方应 stopPropagation）。
+   * 判定逻辑全部在 core/KeyRouting.routeKey（单测覆盖），这里只把裁决出的动作落到页面状态上。
+   * source 用于区分事件来自搜索框（文本编辑优先）还是页面其它区域。
+   */
+  private handleKey(event: KeyEvent, source: KeySource): boolean {
     if (event.type !== KeyType.Down) {
       return false;
     }
-    const code: number = event.keyCode;
-    const ctrl: boolean = this.hasCtrl(event);
     const shift: boolean = this.hasShift(event);
+    const input: KeyInput = new KeyInput(
+      this.keyTokenOf(event.keyCode),
+      this.hasCtrl(event),
+      shift,
+      true,
+      source
+    );
+    const ctx: KeyContext = new KeyContext(
+      this.renameOpen,
+      this.settingsOpen,
+      this.query.length > 0,
+      this.selected !== null,
+      this.hits.length > 0,
+      this.searchTextSelected
+    );
+    const action: KeyAction = routeKey(input, ctx);
+    return this.applyKeyAction(action, shift);
+  }
 
-    // Ctrl+K：全局聚焦搜索框（设置面板打开时先收起）
-    if (ctrl && code === KeyCode.KEYCODE_K) {
-      if (this.settingsOpen) {
-        this.settingsOpen = false;
-      }
+  /** 执行路由结果；NONE 返回 false（不消费），其余动作均返回 true（消费并阻止冒泡） */
+  private applyKeyAction(action: KeyAction, shift: boolean): boolean {
+    if (action === KeyAction.NONE) {
+      return false;
+    }
+    if (action === KeyAction.PASS_THROUGH || action === KeyAction.SWALLOW) {
+      return true;
+    }
+    if (action === KeyAction.FOCUS_SEARCH) {
       this.focusSearch();
       return true;
     }
-
-    // F5 增量刷新 / Shift+F5 完整重建
-    if (code === KeyCode.KEYCODE_F5) {
+    if (action === KeyAction.REFRESH) {
       this.refreshAll(shift);
       return true;
     }
-
-    // Esc：关闭重命名 → 关闭设置 → 清空搜索 → 取消选中
-    if (code === KeyCode.KEYCODE_ESCAPE) {
-      if (this.renameOpen) {
-        this.closeRename();
-        return true;
-      }
-      if (this.settingsOpen) {
-        this.settingsOpen = false;
-        return true;
-      }
-      if (this.query.length > 0) {
-        this.query = '';
-        this.queryErrors = [];
-        this.runSearch();
-        return true;
-      }
-      if (this.selectedPath.length > 0) {
-        this.setSelection(null);
-        return true;
-      }
-      return false;
+    if (action === KeyAction.CLOSE_RENAME) {
+      this.closeRename();
+      return true;
     }
-
-    // 重命名弹窗打开时，其余按键交给输入框处理，避免误触结果列表
-    if (this.renameOpen) {
-      return false;
+    if (action === KeyAction.CLOSE_SETTINGS) {
+      this.settingsOpen = false;
+      this.focusSearch();
+      return true;
     }
-
-    // 设置面板打开时，其余快捷键不穿透，避免误触结果列表
-    if (this.settingsOpen) {
-      return false;
+    if (action === KeyAction.CLEAR_QUERY) {
+      this.clearQuery();
+      return true;
     }
-
-    // F2：重命名选中项
-    if (code === KeyCode.KEYCODE_F2) {
-      const current: FileRecord | null = this.selected;
-      if (current !== null) {
-        this.openRename(current);
-        return true;
+    if (action === KeyAction.CLEAR_SELECTION) {
+      this.setSelection(null);
+      return true;
+    }
+    if (action === KeyAction.RENAME_SELECTED) {
+      const target: FileRecord | null = this.selected;
+      if (target !== null) {
+        this.openRename(target);
       }
-      return false;
+      return true;
     }
-
-    if (code === KeyCode.KEYCODE_DPAD_DOWN) {
-      if (this.hits.length === 0) {
-        return false;
-      }
+    if (action === KeyAction.SELECT_NEXT) {
       this.moveSelection(1);
       return true;
     }
-    if (code === KeyCode.KEYCODE_DPAD_UP) {
-      if (this.hits.length === 0) {
-        return false;
-      }
+    if (action === KeyAction.SELECT_PREV) {
       this.moveSelection(-1);
       return true;
     }
-
-    if (code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER) {
+    if (action === KeyAction.OPEN_SELECTED) {
       const current: FileRecord | null = this.selected;
-      if (ctrl) {
-        if (current !== null) {
-          this.revealRecord(current);
-          return true;
-        }
-        return false;
-      }
       if (current !== null) {
         this.openRecord(current);
-        return true;
       }
-      if (this.hits.length > 0) {
-        this.setSelection(this.hits[0].record);
-        return true;
-      }
-      return false;
+      return true;
     }
-
-    if (ctrl && code === KeyCode.KEYCODE_C) {
+    if (action === KeyAction.REVEAL_SELECTED) {
       const current: FileRecord | null = this.selected;
       if (current !== null) {
-        // Ctrl+C 复制文件本身（可粘贴发送）；Ctrl+Shift+C 复制完整路径
-        if (shift) {
-          this.copyPath(current);
-        } else {
-          this.copyFile(current);
-        }
-        return true;
+        this.revealRecord(current);
       }
-      return false;
+      return true;
     }
-
+    if (action === KeyAction.SELECT_FIRST) {
+      if (this.hits.length > 0) {
+        this.setSelection(this.hits[0].record);
+      }
+      return true;
+    }
+    if (action === KeyAction.COPY_FILE) {
+      const current: FileRecord | null = this.selected;
+      if (current !== null) {
+        this.copyFile(current);
+      }
+      return true;
+    }
+    if (action === KeyAction.COPY_PATH) {
+      const current: FileRecord | null = this.selected;
+      if (current !== null) {
+        this.copyPath(current);
+      }
+      return true;
+    }
     return false;
   }
 
@@ -802,47 +967,97 @@ struct Index {
       return;
     }
 
+    // 跨多个根目录的整体任务：一次取批量租约，根目录之间不释放，期间其他修改操作一律返回 busy
+    const batch: number = svc.beginScanBatch();
+    if (batch <= 0) {
+      this.toast('正在更新索引，请稍候');
+      return;
+    }
+
+    // 本轮批量扫描的取消令牌：进度区的「停止」按钮只请求取消，由扫描循环与根目录边界响应
+    const token: ScanCancelToken = new ScanCancelToken();
+    this.scanToken = token;
+    this.scanCancelRequested = false;
+
     let scannedOk: number = 0;
     let upserts: number = 0;
     let removed: number = 0;
     let issuesFound: number = 0;
     let failedName: string = '';
     let failedMessage: string = '';
+    const stop: ScanStopSummary = new ScanStopSummary();
 
     this.scanning = true;
-    for (let i = 0; i < targets.length; i++) {
-      const target: IndexRoot = targets[i];
-      const useFull: boolean = full || !svc.canScanIncremental(target.id);
-      this.scanning = true;
-      this.scanningRootId = target.id;
-      this.progress = null;
-      const hooks: ScanHooks = new ScanHooks();
-      hooks.onProgress = (p: ScanProgress) => {
-        this.progress = p;
-      };
-      try {
-        const report: ScanReport = await svc.scanRoot(target.id, useFull, hooks);
-        if (report.fatal) {
-          failedName = target.name;
-          failedMessage = report.errorMessage;
-        } else {
-          scannedOk++;
-          upserts += report.upserts;
-          removed += report.removed;
-          issuesFound += report.issueCount;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        // 根目录边界检查点：上一根目录处理期间已请求取消时，不再开始下一个位置
+        if (token.isRequested()) {
+          stop.skipped = targets.length - i;
+          break;
         }
-      } catch (error) {
-        const err: BusinessError = error as BusinessError;
-        failedName = target.name;
-        failedMessage = err.message !== undefined && err.message.length > 0 ? err.message : '未知错误';
+        const target: IndexRoot = targets[i];
+        const rootName: string = target.name;
+        const useFull: boolean = full || !svc.canScanIncremental(target.id);
+        this.scanning = true;
+        this.scanningRootId = target.id;
+        this.progress = null;
+        const hooks: ScanHooks = new ScanHooks();
+        hooks.onProgress = (p: ScanProgress) => {
+          if (this.scanToken === token) {
+            this.progress = p;
+          }
+        };
+        try {
+          const report: ScanReport = await svc.scanRoot(target.id, useFull, hooks, batch, token);
+          if (report.fatal) {
+            failedName = rootName;
+            failedMessage = report.errorMessage;
+          } else if (report.cancelled && report.cancelDeferred) {
+            // 写入阶段才收到取消：当前根目录已完整写入，计入完成数，但不再继续后续位置
+            scannedOk++;
+            upserts += report.upserts;
+            removed += report.removed;
+            issuesFound += report.issueCount;
+            stop.deferredRoot = rootName;
+            stop.skipped = targets.length - i - 1;
+            this.refreshFromService();
+            break;
+          } else if (report.cancelled) {
+            // 枚举阶段取消：该位置索引保持更新前的内容
+            stop.cancelledRoot = rootName;
+            stop.skipped = targets.length - i - 1;
+            break;
+          } else {
+            scannedOk++;
+            upserts += report.upserts;
+            removed += report.removed;
+            issuesFound += report.issueCount;
+          }
+        } catch (error) {
+          const err: BusinessError = error as BusinessError;
+          failedName = rootName;
+          failedMessage = err.message !== undefined && err.message.length > 0 ? err.message : '未知错误';
+        }
+        this.refreshFromService();
       }
+    } finally {
+      svc.endScanBatch(batch);
+      if (this.scanToken === token) {
+        this.scanToken = null;
+      }
+      this.scanCancelRequested = false;
+      this.scanningRootId = '';
+      this.progress = null;
       this.refreshFromService();
     }
-    this.scanningRootId = '';
-    this.progress = null;
-    this.refreshFromService();
     this.runSearch();
 
+    stop.completed = scannedOk;
+    const stopMessage: string = describeScanStop(stop);
+    if (stopMessage.length > 0) {
+      this.toast(stopMessage);
+      return;
+    }
     if (failedName.length > 0) {
       this.toast('「' + failedName + '」更新失败：' + failedMessage);
     } else if (scannedOk > 0) {
@@ -860,6 +1075,16 @@ struct Index {
       }
       this.toast(msg);
     }
+  }
+
+  /** 进度区「停止」按钮：请求取消当前扫描（幂等；枚举阶段立即中止，写入阶段写完当前根目录后停止） */
+  private stopScan(): void {
+    const token: ScanCancelToken | null = this.scanToken;
+    if (!this.scanning || token === null || this.scanCancelRequested) {
+      return;
+    }
+    token.requestCancel(Date.now());
+    this.scanCancelRequested = true;
   }
 
   // ------------------------------------------------------------------
@@ -969,13 +1194,17 @@ struct Index {
       return;
     }
     try {
-      const ok: boolean = await svc.removeRoot(rootId);
+      const result: MutationResult = await svc.removeRoot(rootId);
+      if (!result.ok) {
+        this.toast(result.message.length > 0 ? result.message : '移除失败：索引位置不存在');
+        return;
+      }
       if (this.activeRootId === rootId) {
         this.activeRootId = '';
       }
       this.refreshFromService();
       this.runSearch();
-      this.toast(ok ? '已移除索引位置及其本地缓存' : '移除失败：索引位置不存在');
+      this.toast(result.message.length > 0 ? result.message : '已移除索引位置及其本地缓存');
     } catch (error) {
       this.toast('移除失败：无法清理该索引位置');
     }
@@ -1043,7 +1272,11 @@ struct Index {
     if (svc === null) {
       return;
     }
-    svc.clearIssues();
+    const result: MutationResult = svc.clearIssues();
+    if (!result.ok) {
+      this.toast(result.message.length > 0 ? result.message : '正在更新索引，请稍候');
+      return;
+    }
     this.refreshFromService();
     this.toast('已清除异常记录');
   }
@@ -1197,6 +1430,28 @@ struct Index {
     return this.rootNameFor(this.scanningRootId);
   }
 
+  private scanStatusText(): string {
+    if (this.scanCancelRequested) {
+      return '正在停止更新索引…';
+    }
+    const p: ScanProgress | null = this.progress;
+    if (p === null) {
+      return '正在更新索引…';
+    }
+    if (p.phase === ScanPhase.APPLYING && p.applyTotal > 0) {
+      return '正在更新索引「' + p.rootName + '」… 写入 ' + formatNumber(p.applied) + ' / ' +
+        formatNumber(p.applyTotal) + ' 项';
+    }
+    if (p.rootName.length === 0) {
+      return '正在更新索引…';
+    }
+    const base: string = '正在索引「' + p.rootName + '」… 已发现 ' + formatNumber(p.filesSeen) + ' 项';
+    if (isLargeScan(p.filesSeen)) {
+      return base + '（条目较多，可随时停止）';
+    }
+    return base;
+  }
+
   // ------------------------------------------------------------------
   // 局部视图
   // ------------------------------------------------------------------
@@ -1224,15 +1479,14 @@ struct Index {
           .width(14)
           .height(14)
           .color(C_ACCENT)
-        Text(this.progress !== null ?
-          '正在索引「' + this.progress.rootName + '」… 已发现 ' + formatNumber(this.progress.filesSeen) + ' 项' :
-          '正在更新索引…')
+        Text(this.scanStatusText())
           .fontSize(12.5)
           .fontWeight(FontWeight.Medium)
           .fontColor(C_TEXT)
           .margin({ left: 8 })
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
         if (this.query.trim().length > 0 || this.hasActiveFilter()) {
           Text('· 当前显示 ' + formatNumber(this.total) + ' 个匹配项')
             .fontSize(12)
@@ -1273,6 +1527,22 @@ struct Index {
       }
 
       Blank()
+
+      // 停止按钮固定在右侧（不随左侧进度文字长度移动），扫描期间可随时点击
+      if (this.scanning) {
+        Text(this.scanCancelRequested ? '正在停止…' : '停止')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.scanCancelRequested ? C_TEXT_4 : C_RED)
+          .backgroundColor(this.scanCancelRequested ? C_FILL_1 : C_RED_BG)
+          .border({ width: 1, color: this.scanCancelRequested ? C_BORDER : C_RED_BORDER })
+          .borderRadius(11)
+          .padding({ left: 10, right: 10, top: 3, bottom: 3 })
+          .margin({ right: 10 })
+          .onClick(() => {
+            this.stopScan();
+          })
+      }
 
       if (this.selected !== null && !this.scanning) {
         Row() {
@@ -1446,11 +1716,37 @@ struct Index {
             .margin({ top: 9 })
         }
 
+        if (this.renameBusy && this.renameCopying) {
+          Column() {
+            Row() {
+              Row()
+                .width(this.renameCopyPercent().toString() + '%')
+                .height(6)
+                .backgroundColor(C_ACCENT)
+                .borderRadius(3)
+            }
+            .width('100%')
+            .height(6)
+            .backgroundColor(C_FILL_1)
+            .borderRadius(3)
+            .justifyContent(FlexAlign.Start)
+
+            Text(this.renameCopyHint())
+              .fontSize(11.5)
+              .fontColor(C_TEXT_3)
+              .lineHeight(17)
+              .width('100%')
+              .margin({ top: 8 })
+          }
+          .width('100%')
+          .margin({ top: 12 })
+        }
+
         Row() {
-          Text('取消')
+          Text(this.renameBusy ? (this.renameCancelRequested ? '正在取消…' : '取消复制') : '取消')
             .fontSize(13.5)
             .fontWeight(FontWeight.Medium)
-            .fontColor(C_TEXT_2)
+            .fontColor(this.renameBusy && !this.renameCopying ? C_TEXT_4 : C_TEXT_2)
             .textAlign(TextAlign.Center)
             .height(42)
             .layoutWeight(1)
@@ -1458,10 +1754,16 @@ struct Index {
             .border({ width: 1, color: C_BORDER })
             .borderRadius(11)
             .onClick(() => {
+              if (this.renameBusy) {
+                if (this.renameCopying) {
+                  this.renameCancelRequested = true;
+                }
+                return;
+              }
               this.closeRename();
             })
 
-          Text(this.renameBusy ? '重命名中…' : '重命名')
+          Text(this.renameBusy ? (this.renameCopying ? '复制中…' : '重命名中…') : '重命名')
             .fontSize(13.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(C_ON_ACCENT)
@@ -1542,7 +1844,10 @@ struct Index {
               this.pickSort(value);
             },
             onKey: (event: KeyEvent) => {
-              return this.handleKey(event);
+              return this.handleKey(event, KeySource.TEXT_INPUT);
+            },
+            onTextSelectionChanged: (selected: boolean) => {
+              this.searchTextSelected = selected;
             }
           })
             .width('100%')
@@ -1725,7 +2030,7 @@ struct Index {
     .height('100%')
     .backgroundColor(C_BG_GRAD_END)
     .onKeyEvent((event: KeyEvent) => {
-      if (this.handleKey(event)) {
+      if (this.handleKey(event, KeySource.GLOBAL)) {
         event.stopPropagation();
       }
     })

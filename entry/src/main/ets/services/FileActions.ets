@@ -1,8 +1,9 @@
 import { common, OpenLinkOptions, Want, wantConstant } from '@kit.AbilityKit';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { FileKind, FileRecord } from '../core/Models';
 import { PermissionService } from './PermissionService';
+import { errorMessageOf, fileMissingMessage, isPermissionDeniedError } from '../core/FileErrors';
 
 export class ActionResult {
   ok: boolean;
@@ -161,8 +162,7 @@ export class FileActions {
         await context.startAbility(wants[i]);
         return new ActionResult(true);
       } catch (error) {
-        const err: BusinessError = error as BusinessError;
-        lastError = err.message ? err.message : '';
+        lastError = errorMessageOf(error as Object);
       }
     }
     // 没有可直接打开的应用：退回文件管理器并说明原因，避免「双击无反应」
@@ -193,8 +193,8 @@ export class FileActions {
         await context.startAbility(want);
         return new ActionResult(true);
       } catch (error) {
-        const err: BusinessError = error as BusinessError;
-        return new ActionResult(false, '无法在文件管理器中定位：' + (err.message ? err.message : '未找到文件管理器'));
+        const detail: string = errorMessageOf(error as Object);
+        return new ActionResult(false, '无法在文件管理器中定位：' + (detail.length > 0 ? detail : '未找到文件管理器'));
       }
     }
   }
@@ -205,8 +205,8 @@ export class FileActions {
       await pasteboard.getSystemPasteboard().setData(data);
       return new ActionResult(true);
     } catch (error) {
-      const err: BusinessError = error as BusinessError;
-      return new ActionResult(false, '复制失败：' + (err.message ? err.message : '剪贴板不可用'));
+      const detail: string = errorMessageOf(error as Object);
+      return new ActionResult(false, '复制失败：' + (detail.length > 0 ? detail : '剪贴板不可用'));
     }
   }
 
@@ -226,12 +226,15 @@ export class FileActions {
     try {
       accessible = fileIo.accessSync(rec.path);
     } catch (error) {
-      const err: BusinessError = error as BusinessError;
+      if (isPermissionDeniedError(error as Object)) {
+        return new ActionResult(false, '没有读取「' + rec.name + '」的权限，请在「索引设置」中重新授权后再试');
+      }
+      const detail: string = errorMessageOf(error as Object);
       return new ActionResult(false, '无法访问「' + rec.name + '」：' +
-        (err.message ? err.message : '权限不足或文件已被移动'));
+        (detail.length > 0 ? detail : '权限不足或文件已被移动'));
     }
     if (!accessible) {
-      return new ActionResult(false, '文件已不存在，请按 F5 更新索引后重试');
+      return new ActionResult(false, fileMissingMessage());
     }
     try {
       const uri: string = PermissionService.toOpenableUri(rec.path);
@@ -239,8 +242,8 @@ export class FileActions {
       await pasteboard.getSystemPasteboard().setData(data);
       return new ActionResult(true, uri);
     } catch (error) {
-      const err: BusinessError = error as BusinessError;
-      return new ActionResult(false, '复制失败：' + (err.message ? err.message : '剪贴板不可用'));
+      const detail: string = errorMessageOf(error as Object);
+      return new ActionResult(false, '复制失败：' + (detail.length > 0 ? detail : '剪贴板不可用'));
     }
   }
 }

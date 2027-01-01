@@ -71,6 +71,31 @@ export function formatFullTime(ms: number): string {
     pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
 
+/**
+ * 扫描耗时展示：<1s 用毫秒，<60s 用秒（保留 1 位小数），≥60s 用「分 秒」，≥1h 用「小时 分」。
+ * 非法值（0、负数、NaN）统一显示 "0 ms"。
+ */
+export function formatScanDuration(ms: number): string {
+  if (!isFinite(ms) || !(ms > 0)) {
+    return '0 ms';
+  }
+  if (ms < 1000) {
+    return Math.round(ms).toString() + ' ms';
+  }
+  const tenths: number = Math.round(ms / 100);
+  if (ms < 60000 && tenths < 600) {
+    return (tenths / 10).toString() + ' s';
+  }
+  const totalSeconds: number = Math.round(ms / 1000);
+  const minutes: number = Math.floor(totalSeconds / 60);
+  const seconds: number = totalSeconds % 60;
+  if (minutes >= 60) {
+    const hours: number = Math.floor(minutes / 60);
+    return hours.toString() + ' 小时 ' + (minutes % 60).toString() + ' 分';
+  }
+  return seconds === 0 ? minutes.toString() + ' 分' : minutes.toString() + ' 分 ' + seconds.toString() + ' 秒';
+}
+
 export function formatRelativeTime(ms: number, nowMs: number): string {
   if (ms <= 0) {
     return '尚未扫描';

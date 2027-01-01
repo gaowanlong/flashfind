@@ -5,6 +5,8 @@
  * 因此既可以在鸿蒙端直接编译，也可以在 Node 中转译后做单元测试。
  */
 
+import { SEARCH_LIMIT } from './Limits';
+
 /** 文件类型；ANY 仅用于筛选项，不会出现在 FileRecord 中 */
 export enum FileKind {
   ANY = 0,
@@ -66,6 +68,8 @@ export enum IssueCode {
   IO_ERROR = 'IO_ERROR',
   PERSIST_FAILED = 'PERSIST_FAILED',
   CACHE_CORRUPTED = 'CACHE_CORRUPTED',
+  CACHE_REPAIRED = 'CACHE_REPAIRED',
+  RENAME_RECOVERED = 'RENAME_RECOVERED',
   SCAN_LIMIT = 'SCAN_LIMIT'
 }
 
@@ -136,7 +140,7 @@ export class SearchFilters {
   size: SizeFilter = SizeFilter.ANY;
   sortBy: SortBy = SortBy.RELEVANCE;
   sortDesc: boolean = true;
-  limit: number = 300;
+  limit: number = SEARCH_LIMIT;
 }
 
 export class SearchRequest {
@@ -248,7 +252,9 @@ export enum ScanPhase {
   ENUMERATING = 'enumerating',
   APPLYING = 'applying',
   SAVING = 'saving',
-  DONE = 'done'
+  DONE = 'done',
+  /** 用户停止：枚举阶段中止（旧索引保持不变）或写入完成后不再继续后续位置 */
+  CANCELLED = 'cancelled'
 }
 
 export class ScanProgress {
@@ -258,6 +264,9 @@ export class ScanProgress {
   dirsVisited: number = 0;
   dirsSkipped: number = 0;
   filesSeen: number = 0;
+  /** 正在把扫描结果写入索引（ScanPhase.APPLYING）时：已写入 / 待写入条数 */
+  applied: number = 0;
+  applyTotal: number = 0;
   currentPath: string = '';
   elapsedMs: number = 0;
   issueCount: number = 0;
@@ -269,6 +278,15 @@ export class ScanReport {
   rootName: string = '';
   full: boolean = true;
   fatal: boolean = false;
+  /** 未执行：索引服务正被其它扫描或修改操作占用（errorMessage 为统一 busy 提示） */
+  busy: boolean = false;
+  /** 被用户取消：本次扫描未完整完成（errorMessage 为停止原因提示） */
+  cancelled: boolean = false;
+  /**
+   * 取消请求在写入阶段才到达：当前根目录的计算结果已完整写入索引并落盘，
+   * 仅表示调用方不应再继续后续根目录（仅 cancelled=true 时有意义）
+   */
+  cancelDeferred: boolean = false;
   errorMessage: string = '';
   dirsVisited: number = 0;
   dirsSkipped: number = 0;
@@ -294,6 +312,8 @@ export class DirCacheEntry {
 
 export class ExcludeChangeResult {
   changed: boolean = false;
+  /** 未执行：索引服务正被扫描或其它修改操作占用（message 为统一 busy 提示） */
+  busy: boolean = false;
   removedRecords: number = 0;
   message: string = '';
 }
@@ -314,9 +334,6 @@ export class FilterOption {
     this.hint = hint;
   }
 }
-
-/** 每次搜索最多返回的行数；total 仍然是精确值 */
-export const SEARCH_LIMIT: number = 300;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 

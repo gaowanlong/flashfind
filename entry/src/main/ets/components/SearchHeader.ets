@@ -36,8 +36,10 @@ import {
  * 搜索与筛选头部
  * - TextInput 受 @Link query 控制，输入变化通过 onQueryChanged 通知页面做防抖搜索；
  * - 筛选/排序项用 bindMenu 下拉，选择后调用 onFiltersChanged / onPickSort 立即刷新；
- * - 输入框内按键交给页面的 handleKey 统一处理（方向键、Enter、Esc、Ctrl+K），
- *   已处理的事件会 stopPropagation，避免根容器重复触发。
+ * - 输入框内按键交给页面的 handleKey 统一处理（来源标记为搜索框：存在文本选区时 Ctrl+C / Ctrl+Shift+C
+ *   留给文本复制；无选区时仍按全局快捷键复制选中文件；方向键 / Enter / Esc / F2 / F5 / Ctrl+K 走快捷键路由），
+ *   已处理的事件会 stopPropagation，避免根容器再按全局来源重复处理；
+ * - 通过 onTextSelectionChanged 把「搜索框内是否有非空文本选区」上报给页面，供按键路由分流 Ctrl+C。
  */
 @Component
 export struct SearchHeader {
@@ -55,7 +57,10 @@ export struct SearchHeader {
   onPickSort: (value: SortBy) => void = () => {
   };
   onKey: (event: KeyEvent) => boolean = () => false;
+  onTextSelectionChanged: (hasSelection: boolean) => void = () => {
+  };
   @State private focused: boolean = false;
+  private hasTextSelection: boolean = false;
 
   private labelOf(options: FilterOption[], value: number): string {
     for (let i = 0; i < options.length; i++) {
@@ -159,8 +164,18 @@ export struct SearchHeader {
 
   private clearAndFocus(): void {
     this.query = '';
+    this.setTextSelected(false);
     this.onQueryChanged('');
     focusControl.requestFocus(SEARCH_INPUT_ID);
+  }
+
+  /** 文本选区状态变化时同步给页面（只在变化时回调，避免频繁触发） */
+  private setTextSelected(selected: boolean): void {
+    if (this.hasTextSelection === selected) {
+      return;
+    }
+    this.hasTextSelection = selected;
+    this.onTextSelectionChanged(selected);
   }
 
   @Builder
@@ -342,6 +357,8 @@ export struct SearchHeader {
             .enterKeyType(EnterKeyType.Search)
             .onChange((value: string) => {
               this.query = value;
+              // 文本变化后原选区已塌缩为光标，不再视为文本选区
+              this.setTextSelected(false);
               this.onQueryChanged(value);
             })
             .onFocus(() => {
@@ -349,6 +366,10 @@ export struct SearchHeader {
             })
             .onBlur(() => {
               this.focused = false;
+              this.setTextSelected(false);
+            })
+            .onTextSelectionChange((selectionStart: number, selectionEnd: number) => {
+              this.setTextSelected(selectionEnd > selectionStart);
             })
             .onKeyEvent((event: KeyEvent) => {
               if (this.onKey(event)) {

@@ -7,7 +7,8 @@ import {
   ScanPhase,
   ScanProgress
 } from '../core/Models';
-import { formatNumber, formatRelativeTime, friendlyPath } from '../core/Formatters';
+import { formatNumber, formatRelativeTime, formatScanDuration, friendlyPath } from '../core/Formatters';
+import { isIssueWarningCode, issueCodeLabel } from '../core/FileErrors';
 import {
   APPEARANCE_DARK,
   APPEARANCE_LIGHT,
@@ -161,36 +162,15 @@ export struct SettingsPanel {
   }
 
   private issueLabel(code: IssueCode): string {
-    if (code === IssueCode.PERMISSION_DENIED) {
-      return '权限';
-    }
-    if (code === IssueCode.NOT_FOUND) {
-      return '路径不存在';
-    }
-    if (code === IssueCode.PERSIST_FAILED) {
-      return '授权未持久化';
-    }
-    if (code === IssueCode.CACHE_CORRUPTED) {
-      return '缓存损坏';
-    }
-    if (code === IssueCode.SCAN_LIMIT) {
-      return '扫描受限';
-    }
-    return '读写异常';
+    return issueCodeLabel(code);
   }
 
   private issueFg(code: IssueCode): Resource {
-    if (code === IssueCode.CACHE_CORRUPTED || code === IssueCode.SCAN_LIMIT) {
-      return C_AMBER;
-    }
-    return C_RED;
+    return isIssueWarningCode(code) ? C_AMBER : C_RED;
   }
 
   private issueBg(code: IssueCode): Resource {
-    if (code === IssueCode.CACHE_CORRUPTED || code === IssueCode.SCAN_LIMIT) {
-      return C_AMBER_BG;
-    }
-    return C_RED_BG;
+    return isIssueWarningCode(code) ? C_AMBER_BG : C_RED_BG;
   }
 
   private phaseLabel(phase: ScanPhase): string {
@@ -205,6 +185,9 @@ export struct SettingsPanel {
     }
     if (phase === ScanPhase.DONE) {
       return '扫描完成';
+    }
+    if (phase === ScanPhase.CANCELLED) {
+      return '已停止';
     }
     return '准备扫描';
   }
@@ -351,6 +334,12 @@ export struct SettingsPanel {
           .fontSize(11.5)
           .fontColor(C_TEXT_3)
           .margin({ left: 6 })
+        if (root.scanDurationMs > 0) {
+          Text('· 耗时 ' + formatScanDuration(root.scanDurationMs))
+            .fontSize(11.5)
+            .fontColor(C_TEXT_3)
+            .margin({ left: 6 })
+        }
       }
       .width('100%')
       .margin({ top: 9 })

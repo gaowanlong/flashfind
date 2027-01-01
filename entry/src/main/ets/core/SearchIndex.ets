@@ -13,15 +13,33 @@ import {
 } from './Models';
 import { buildHighlightRanges, highlightTerms } from './Highlights';
 import { SizeBounds, sizeBoundsForFilter, TimeBounds, timeBoundsForFilter } from './QueryParser';
+import { RankedItem, TopKCollector } from './TopK';
+import { intersectAll } from './PostingOps';
+import { SEARCH_LIMIT } from './Limits';
 
-class ScoredRecord {
-  record: FileRecord;
-  score: number;
+/**
+ * 协作式检索控制：每处理 chunkSize 个候选让出一次事件循环，
+ * 并通过 shouldCancel 响应「已有更新的查询」等取消请求。
+ * 让出期间索引可能被修改（扫描应用、重命名）：候选 id 只增不复用，
+ * 失效记录读到 null 即跳过，最终结果在下一次查询到来时会被丢弃。
+ */
+export class SearchControl {
+  shouldCancel: () => boolean = () => false;
+  yieldFn: () => Promise<void> = () => Promise.resolve();
+  chunkSize: number = 20000;
+}
 
-  constructor(record: FileRecord, score: number) {
-    this.record = record;
-    this.score = score;
-  }
+/** 单次检索的公共上下文（同步与协作式两条路径共用，保证结果一致） */
+class SearchContext {
+  parsed: ParsedQuery = new ParsedQuery();
+  relevance: boolean = false;
+  matchPath: boolean = false;
+  timeBounds: TimeBounds | null = null;
+  sizeBounds: SizeBounds | null = null;
+  texts: string[] = [];
+  hasTextQuery: boolean = false;
+  candidates: number[] | null = null;
+  collector: TopKCollector = new TopKCollector(0, (a: RankedItem, b: RankedItem): number => 0);
 }
 
 /**
@@ -40,6 +58,17 @@ export class SearchIndex {
   private deadCount: number = 0;
   private folderCount: number = 0;
   private fileCount: number = 0;
+  /** 批量应用嵌套深度：>0 时暂不触发 compact，由批量结束后的空闲调度统一处理 */
+  private bulkDepth: number = 0;
+  /** 结构变更序号：每次增删记录递增，用于协作式重建判断期间是否被修改 */
+  private mutationSeq: number = 0;
+  /** 协作式重建进行中标记，避免并发重建 */
+  private rebuilding: boolean = false;
+  /**
+   * 正在进行的协作式检索数量。>0 时禁止 compact（compact 会按顺序重新编号记录 id，
+   * 让协程让出期间持有的候选 id 指向别的记录）；墓碑清理推迟到检索结束后由空闲调度处理。
+   */
+  private activeSearches: number = 0;
 
   private resetStorage(): void {
     this.records = [];
@@ -127,6 +156,7 @@ export class SearchIndex {
   private addRecordInternal(rec: FileRecord): number {
     const id: number = this.records.length;
     this.records.push(rec);
+    this.mutationSeq++;
     this.pathToId.set(rec.path, id);
     this.aliveCount++;
     if (rec.isDir) {
@@ -165,6 +195,7 @@ export class SearchIndex {
       return false;
     }
     this.records[id] = null;
+    this.mutationSeq++;
     if (this.pathToId.get(rec.path) === id) {
       this.pathToId.delete(rec.path);
     }
@@ -217,15 +248,34 @@ export class SearchIndex {
     return removed;
   }
 
-  /** 全量替换某个根目录的全部记录（首次索引 / 重建索引） */
-  replaceRoot(rootId: string, records: FileRecord[]): void {
-    for (let id = 0; id < this.records.length; id++) {
-      const rec: FileRecord | null = this.records[id];
-      if (rec !== null && rec.rootId === rootId) {
-        this.removeId(id);
-      }
+  /** 批量应用期间暂停自动 compact（可嵌套），退出最外层时再按需触发 */
+  beginBulk(): void {
+    this.bulkDepth++;
+  }
+
+  /**
+   * 结束批量应用。suppressCompact=true 时不在此刻同步 compact，
+   * 由调用方在空闲时通过 compactCooperative 分批重建（避免长时间阻塞 UI 线程）。
+   */
+  endBulk(suppressCompact: boolean = false): void {
+    if (this.bulkDepth > 0) {
+      this.bulkDepth--;
     }
-    for (let i = 0; i < records.length; i++) {
+    if (this.bulkDepth === 0 && !suppressCompact) {
+      this.maybeCompact();
+    }
+  }
+
+  /**
+   * 分批 upsert 记录（records[from, to)），仅收录 rootId 匹配的记录；同名路径覆盖旧版本。
+   * 不触发 compact，调用方需用 beginBulk/endBulk 包裹并在批次之间自行让出。
+   * 返回实际新增的条数。
+   */
+  addRecordsBatch(records: FileRecord[], rootId: string, from: number, to: number): number {
+    const start: number = from < 0 ? 0 : from;
+    const end: number = to > records.length ? records.length : to;
+    let added: number = 0;
+    for (let i = start; i < end; i++) {
       const rec: FileRecord = records[i];
       if (rec.rootId !== rootId) {
         continue;
@@ -236,30 +286,41 @@ export class SearchIndex {
         this.removeId(existing);
       }
       this.addRecordInternal(rec);
+      added++;
     }
-    this.maybeCompact();
+    return added;
   }
 
-  /** 增量应用扫描结果：先删除，再 upsert */
-  applyDelta(rootId: string, upserts: FileRecord[], removedPaths: string[], removedPrefixes: string[]): void {
+  /** 应用扫描删除项：先整棵子树前缀，再单个路径 */
+  applyRemovals(removedPaths: string[], removedPrefixes: string[]): void {
     for (let i = 0; i < removedPrefixes.length; i++) {
       this.removeByPrefix(removedPrefixes[i]);
     }
     for (let i = 0; i < removedPaths.length; i++) {
       this.removePath(removedPaths[i]);
     }
-    for (let i = 0; i < upserts.length; i++) {
-      const rec: FileRecord = upserts[i];
-      if (rec.rootId !== rootId) {
-        continue;
-      }
-      const existing: number | undefined = this.pathToId.get(rec.path);
-      if (existing !== undefined) {
-        this.removeId(existing);
-      }
-      this.addRecordInternal(rec);
+  }
+
+  /** 全量替换某个根目录的全部记录（首次索引 / 重建索引） */
+  replaceRoot(rootId: string, records: FileRecord[]): void {
+    this.beginBulk();
+    try {
+      this.removeRoot(rootId);
+      this.addRecordsBatch(records, rootId, 0, records.length);
+    } finally {
+      this.endBulk();
     }
-    this.maybeCompact();
+  }
+
+  /** 增量应用扫描结果：先删除，再 upsert */
+  applyDelta(rootId: string, upserts: FileRecord[], removedPaths: string[], removedPrefixes: string[]): void {
+    this.beginBulk();
+    try {
+      this.applyRemovals(removedPaths, removedPrefixes);
+      this.addRecordsBatch(upserts, rootId, 0, upserts.length);
+    } finally {
+      this.endBulk();
+    }
   }
 
   /** 按条件批量清理（排除规则变化时使用），返回删除条数 */
@@ -277,8 +338,17 @@ export class SearchIndex {
     return removed;
   }
 
+  /** 墓碑是否已达到需要重建结构的阈值 */
+  needsCompact(): boolean {
+    return this.deadCount >= 2048 && this.deadCount * 10 >= this.aliveCount * 3;
+  }
+
   private maybeCompact(): void {
-    if (this.deadCount >= 2048 && this.deadCount * 10 >= this.aliveCount * 3) {
+    // 批量应用、协作式检索、协作式重建期间都不得同步 compact（会重排记录 id，并打断在途协程）
+    if (this.bulkDepth > 0 || this.activeSearches > 0 || this.rebuilding) {
+      return;
+    }
+    if (this.needsCompact()) {
       this.compact();
     }
   }
@@ -296,33 +366,67 @@ export class SearchIndex {
     }
   }
 
+  /**
+   * 协作式重建：每批 chunk 条记录让出一次事件循环，期间旧结构仍可正常响应查询。
+   * 构建完成后若索引未被其他操作修改（mutationSeq 不变）则整体替换结构并返回 true；
+   * 若期间被修改、或无需重建则放弃本次结果并返回 false（稍后可再次调用）。
+   */
+  async compactCooperative(yieldFn: () => Promise<void>, chunk: number = 4000): Promise<boolean> {
+    if (this.rebuilding || this.activeSearches > 0 || !this.needsCompact()) {
+      return false;
+    }
+    this.rebuilding = true;
+    try {
+      const seq: number = this.mutationSeq;
+      const alive: FileRecord[] = this.exportRecords();
+      const temp: SearchIndex = new SearchIndex();
+      const step: number = chunk > 0 ? Math.floor(chunk) : 4000;
+      for (let i = 0; i < alive.length; i += step) {
+        if (this.mutationSeq !== seq) {
+          return false;
+        }
+        const end: number = Math.min(alive.length, i + step);
+        for (let j = i; j < end; j++) {
+          temp.addRecordInternal(alive[j]);
+        }
+        await yieldFn();
+      }
+      if (this.mutationSeq !== seq) {
+        return false;
+      }
+      this.records = temp.records;
+      this.pathToId = temp.pathToId;
+      this.trigrams = temp.trigrams;
+      this.aliveCount = temp.aliveCount;
+      this.deadCount = temp.deadCount;
+      this.folderCount = temp.folderCount;
+      this.fileCount = temp.fileCount;
+      return true;
+    } finally {
+      this.rebuilding = false;
+    }
+  }
+
   // ------------------------------------------------------------------
   // 查询
   // ------------------------------------------------------------------
 
+  /**
+   * 同步检索：候选集（多词倒排求交）+ 有界 Top-K 堆，不再构造全量命中数组与全量排序。
+   * 索引规模很大时界面应改用 searchCooperative 分片让出，避免长时间占用 UI 线程。
+   */
   search(request: SearchRequest): SearchResult {
     const startedAt: number = Date.now();
-    const result: SearchResult = new SearchResult();
-    const filters = request.filters;
-    const parsed = request.parsed;
-    const timeBounds: TimeBounds | null = timeBoundsForFilter(filters.time, request.nowMs);
-    const sizeBounds: SizeBounds | null = sizeBoundsForFilter(filters.size);
-    const limit: number = filters.limit > 0 ? filters.limit : 300;
-    const texts: string[] = highlightTerms(parsed);
-    const hasTextQuery: boolean = texts.length > 0;
-    const candidates: number[] | null = this.pickCandidates(parsed, filters.matchPath);
-    const scored: ScoredRecord[] = [];
-
-    if (candidates !== null) {
-      for (let i = 0; i < candidates.length; i++) {
-        const rec: FileRecord | null = this.records[candidates[i]];
+    const ctx: SearchContext = this.prepareSearch(request, startedAt);
+    const collector: TopKCollector = ctx.collector;
+    if (ctx.candidates !== null) {
+      for (let i = 0; i < ctx.candidates.length; i++) {
+        const rec: FileRecord | null = this.records[ctx.candidates[i]];
         if (rec === null) {
           continue;
         }
-        if (this.passesFilters(rec, request, timeBounds, sizeBounds)) {
-          const score: number = filters.sortBy === SortBy.RELEVANCE ?
-            this.computeScore(rec, parsed, filters.matchPath) : 0;
-          scored.push(new ScoredRecord(rec, score));
+        if (this.passesFilters(rec, request, ctx.timeBounds, ctx.sizeBounds)) {
+          collector.offer(rec, ctx.relevance ? this.computeScore(rec, ctx.parsed, ctx.matchPath) : 0);
         }
       }
     } else {
@@ -331,43 +435,129 @@ export class SearchIndex {
         if (rec === null) {
           continue;
         }
-        if (this.passesFilters(rec, request, timeBounds, sizeBounds)) {
-          const score: number = filters.sortBy === SortBy.RELEVANCE ?
-            this.computeScore(rec, parsed, filters.matchPath) : 0;
-          scored.push(new ScoredRecord(rec, score));
+        if (this.passesFilters(rec, request, ctx.timeBounds, ctx.sizeBounds)) {
+          collector.offer(rec, ctx.relevance ? this.computeScore(rec, ctx.parsed, ctx.matchPath) : 0);
         }
       }
     }
+    return this.buildResult(ctx, collector, startedAt);
+  }
 
+  /**
+   * 协作式检索：每处理 chunkSize 个候选让出一次事件循环并检查取消标记。
+   * 返回 null 表示已被取消（调用方应丢弃结果）；结果与同步 search 完全一致。
+   */
+  async searchCooperative(request: SearchRequest, control: SearchControl): Promise<SearchResult | null> {
+    this.activeSearches++;
+    try {
+      return await this.searchCooperativeInner(request, control);
+    } finally {
+      this.activeSearches--;
+    }
+  }
+
+  private async searchCooperativeInner(request: SearchRequest, control: SearchControl): Promise<SearchResult | null> {
+    const startedAt: number = Date.now();
+    const ctx: SearchContext = this.prepareSearch(request, startedAt);
+    const collector: TopKCollector = ctx.collector;
+    const step: number = control.chunkSize > 0 ? Math.floor(control.chunkSize) : 20000;
+    let sinceYield: number = 0;
+    if (ctx.candidates !== null) {
+      // 快照候选 id：让出期间倒排 posting 可能被裁剪或追加，快照保证本轮语义稳定
+      const candidates: number[] = ctx.candidates.slice();
+      for (let i = 0; i < candidates.length; i++) {
+        const rec: FileRecord | null = this.records[candidates[i]];
+        if (rec !== null && this.passesFilters(rec, request, ctx.timeBounds, ctx.sizeBounds)) {
+          collector.offer(rec, ctx.relevance ? this.computeScore(rec, ctx.parsed, ctx.matchPath) : 0);
+        }
+        sinceYield++;
+        if (sinceYield >= step) {
+          sinceYield = 0;
+          if (control.shouldCancel()) {
+            return null;
+          }
+          await control.yieldFn();
+          if (control.shouldCancel()) {
+            return null;
+          }
+        }
+      }
+    } else {
+      for (let id = 0; id < this.records.length; id++) {
+        const rec: FileRecord | null = this.records[id];
+        if (rec !== null && this.passesFilters(rec, request, ctx.timeBounds, ctx.sizeBounds)) {
+          collector.offer(rec, ctx.relevance ? this.computeScore(rec, ctx.parsed, ctx.matchPath) : 0);
+        }
+        sinceYield++;
+        if (sinceYield >= step) {
+          sinceYield = 0;
+          if (control.shouldCancel()) {
+            return null;
+          }
+          await control.yieldFn();
+          if (control.shouldCancel()) {
+            return null;
+          }
+        }
+      }
+    }
+    if (control.shouldCancel()) {
+      return null;
+    }
+    return this.buildResult(ctx, collector, startedAt);
+  }
+
+  /** 构造一次检索的公共上下文（筛选边界、排序规则、Top-K 收集器、候选集） */
+  private prepareSearch(request: SearchRequest, startedAt: number): SearchContext {
+    const filters = request.filters;
+    const parsed = request.parsed;
+    const ctx: SearchContext = new SearchContext();
+    ctx.parsed = parsed;
+    ctx.relevance = filters.sortBy === SortBy.RELEVANCE;
+    ctx.matchPath = filters.matchPath;
+    ctx.timeBounds = timeBoundsForFilter(filters.time, request.nowMs);
+    ctx.sizeBounds = sizeBoundsForFilter(filters.size);
+    const limit: number = filters.limit > 0 ? filters.limit : SEARCH_LIMIT;
+    ctx.texts = highlightTerms(parsed);
+    ctx.hasTextQuery = ctx.texts.length > 0;
+    ctx.candidates = this.pickCandidates(parsed, filters.matchPath);
     let effectiveSort: SortBy = filters.sortBy;
-    if (effectiveSort === SortBy.RELEVANCE && !hasTextQuery) {
+    if (effectiveSort === SortBy.RELEVANCE && !ctx.hasTextQuery) {
       effectiveSort = SortBy.MTIME;
     }
+    const sort: SortBy = effectiveSort;
     const descending: boolean = filters.sortDesc;
-    scored.sort((a: ScoredRecord, b: ScoredRecord) => this.compareScored(a, b, effectiveSort, descending));
+    ctx.collector = new TopKCollector(limit, (a: RankedItem, b: RankedItem): number =>
+      this.compareRanked(a, b, sort, descending));
+    return ctx;
+  }
 
-    result.total = scored.length;
+  private buildResult(ctx: SearchContext, collector: TopKCollector, startedAt: number): SearchResult {
+    const result: SearchResult = new SearchResult();
+    const ranked: RankedItem[] = collector.items();
+    const total: number = collector.total();
+    result.total = total;
     result.totalIndexed = this.aliveCount;
-    const count: number = Math.min(limit, scored.length);
-    for (let i = 0; i < count; i++) {
-      const rec: FileRecord = scored[i].record;
-      const ranges: HighlightRange[] = hasTextQuery ? buildHighlightRanges(rec.name, texts) : [];
-      result.hits.push(new SearchHit(rec, scored[i].score, ranges));
+    for (let i = 0; i < ranked.length; i++) {
+      const rec: FileRecord = ranked[i].record;
+      const ranges: HighlightRange[] = ctx.hasTextQuery ? buildHighlightRanges(rec.name, ctx.texts) : [];
+      result.hits.push(new SearchHit(rec, ranked[i].score, ranges));
     }
-    result.truncated = scored.length > count;
+    result.truncated = total > ranked.length;
     result.elapsedMs = Math.max(0, Date.now() - startedAt);
     return result;
   }
 
   /**
    * 候选集选择：仅在文件名模式、存在长度 >= 3 的正向文本词时使用倒排。
-   * 取所有可用词中 posting 最短的一个；若任一词的三元组不存在，说明必无结果，直接返回空候选。
+   * 每个词先对其全部三元组 posting 求交，再对多个词的交集求交；
+   * 任一词的三元组不存在即必无结果，直接返回空候选；无可用词时返回 null（全量扫描）。
    */
   private pickCandidates(parsed: ParsedQuery, matchPath: boolean): number[] | null {
     if (matchPath) {
       return null;
     }
-    let best: number[] | null = null;
+    const lists: number[][] = [];
     for (let i = 0; i < parsed.terms.length; i++) {
       const term: QueryTerm = parsed.terms[i];
       if (term.negated || term.text.length < 3) {
@@ -376,36 +566,68 @@ export class SearchIndex {
       if (term.type !== QueryTermType.PLAIN && term.type !== QueryTermType.NAME) {
         continue;
       }
-      const posting: number[] | null = this.rarestPosting(term.text);
-      if (posting === null) {
-        continue;
-      }
+      const posting: number[] = this.termPostings(term.text);
       if (posting.length === 0) {
         return [];
       }
-      if (best === null || posting.length < best.length) {
-        best = posting;
-      }
+      lists.push(posting);
     }
-    return best;
-  }
-
-  private rarestPosting(lowerTerm: string): number[] | null {
-    if (lowerTerm.length < 3) {
+    if (lists.length === 0) {
       return null;
     }
-    let best: number[] | null = null;
-    for (let i = 0; i <= lowerTerm.length - 3; i++) {
-      const gram: string = lowerTerm.substring(i, i + 3);
-      const posting: number[] | undefined = this.trigrams.get(gram);
-      if (posting === undefined) {
-        return [];
-      }
-      if (best === null || posting.length < best.length) {
-        best = posting;
+    if (lists.length === 1) {
+      return lists[0];
+    }
+    return intersectAll(lists);
+  }
+
+  /**
+   * 读取某个三元组的 posting 并惰性剔除其中已删除（墓碑）的记录 id。
+   * 不修改入参 id 顺序（posting 始终升序）；空结果返回空数组。
+   */
+  private livePosting(gram: string): number[] {
+    const posting: number[] | undefined = this.trigrams.get(gram);
+    if (posting === undefined) {
+      return [];
+    }
+    let write: number = 0;
+    for (let i = 0; i < posting.length; i++) {
+      const id: number = posting[i];
+      if (this.records[id] !== null) {
+        posting[write] = id;
+        write++;
       }
     }
-    return best;
+    if (write < posting.length) {
+      // 原地收缩：保证索引内部数组永远不含墓碑 id，也不会让旧引用出现重复 id
+      posting.length = write;
+    }
+    return posting;
+  }
+
+  /**
+   * 计算某个文本词（小写、长度 >= 3）的候选 id 列表：
+   * 对该词去重后的所有三元组 posting 求交（结果升序）。任三元组无 posting 返回空。
+   */
+  private termPostings(lowerTerm: string): number[] {
+    if (lowerTerm.length < 3) {
+      return [];
+    }
+    const lists: number[][] = [];
+    const seen: Set<string> = new Set();
+    for (let i = 0; i <= lowerTerm.length - 3; i++) {
+      const gram: string = lowerTerm.substring(i, i + 3);
+      if (seen.has(gram)) {
+        continue;
+      }
+      seen.add(gram);
+      const posting: number[] = this.livePosting(gram);
+      if (posting.length === 0) {
+        return [];
+      }
+      lists.push(posting);
+    }
+    return intersectAll(lists);
   }
 
   private passesFilters(rec: FileRecord, request: SearchRequest, timeBounds: TimeBounds | null,
@@ -562,7 +784,7 @@ export class SearchIndex {
     return 0;
   }
 
-  private compareScored(a: ScoredRecord, b: ScoredRecord, sortBy: SortBy, descending: boolean): number {
+  private compareRanked(a: RankedItem, b: RankedItem, sortBy: SortBy, descending: boolean): number {
     if (sortBy === SortBy.RELEVANCE) {
       if (a.score !== b.score) {
         return b.score - a.score;

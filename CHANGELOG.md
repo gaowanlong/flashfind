@@ -3,6 +3,102 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。每个版本的条目即 GitHub Release 说明的来源
 （发布说明文件见 `docs/release-notes-v<版本>.md`）。
 
+## [Unreleased]
+
+### 改进（可维护性 / 错误码映射与统一阈值收拢）
+
+- **新增 `core/FileErrors.ets`**（纯逻辑，可单测）：集中定义鸿蒙文件系统错误码常量（`201 / 13900012 / 13900001` 权限类、`13900002` 不存在、`13900015` 已存在、`13900027` 只读文件系统、`13900030` 名称过长）与 `PERMISSION_DENIED_CODES`；提供 `errorCodeOf / errorMessageOf`（畸形错误对象安全取值，非数值 / NaN / 缺失一律 `-1` / `''`）、`isPermissionDeniedCode / isPermissionDeniedError / isNotFoundCode / isNotFoundError`、`issueCodeFromNumber / issueCodeForError`（错误 → `PERMISSION_DENIED / NOT_FOUND / IO_ERROR`）、`scanIssueMessage / scanFatalMessage`、`renamePermissionMessage / renameExistsMessage / renameNotFoundMessage / renameNameTooLongMessage / renameReadOnlyMessage / fileMissingMessage`、`messageForRenameError(error, newName)`、`describeRenameFsError(error, fallback)`、`issueCodeLabel` 与 `isIssueWarningCode`
+- **扫描器复用统一映射**：`FileSystemScanner` 删除本地重复的 `mapErrorCode / mapErrorCodeFromCode / issueFor / fatalMessageFor / errorCode / errorMessage`，目录读取失败、条目 lstat 失败与根目录 fatal 全部改用 `FileErrors`
+- **索引服务收拢重命名与探测判定**：`IndexService` 删除 `describeRenameError / isRenameDenied / describeFsError`，重命名错误文案、复制回退路径错误描述、同名目标提示与 `removeFileQuietly / probePath` 的「不存在」判定统一由 `FileErrors` 提供；权限类提示（重新授权）不再在多处重复拼接
+- **文件操作提示统一**：`FileActions` 的缺失文件提示、权限拒绝提示与系统错误详情提取改用 `FileErrors`（权限类拒绝给出「请在「索引设置」中重新授权」指引）；`SettingsPanel` 的异常标签与严重级别改由 `issueCodeLabel / isIssueWarningCode` 决定，不再各自枚举 `IssueCode`
+- **新增 `core/Limits.ets`**（统一可调阈值）：`SEARCH_LIMIT = 300`、`MAX_STORED_ISSUES = 80`、`MAX_SCAN_ISSUES = 40`、`MAX_SCAN_DEPTH = 40`、`MAX_SCAN_RECORDS = 300000`、`APPLY_BATCH_RECORDS = 2000`、`COMPACT_BATCH_RECORDS = 4000`、`RENAME_JOURNAL_MAX_AGE_MS = 7 天` 单一来源；`Models.SearchFilters.limit` 默认值与 `SearchIndex` 的 `limit <= 0` 回落改为引用 `SEARCH_LIMIT`（不再硬编码 300），`FileSystemScanner / IndexService / Index.ets` 引用统一常量，`ScanBudget` 只保留预算逻辑
+- 测试：`scripts/run-core-tests.mjs` 新增 13 个用例（用例总数 132 → 145）：Limits 常量与模块间一致性（`SearchFilters` 默认上限、`ScanBudget` 不再导出上限）、检索默认上限回落（limit 为 0 / 负数 / NaN 时取 `SEARCH_LIMIT` 且 `total` 精确）、错误码常量与权限码集合、`errorCodeOf / errorMessageOf` 畸形入参表、权限与不存在判定边界、错误 → `IssueCode` 映射与对象/码路径一致性、重命名错误文案全分支（含 13900030 与 `validateNewName` 文案一致）、`describeRenameFsError` 全分支、扫描异常 / fatal 文案、异常标签与警告级别全枚举、纯函数无状态、20,000 组随机错误对象对照参考模型、300,000 轮判定+映射+文案性能
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针，仓库未加测试代码）：探针 31 项全 true —— 真实扫描 326 条记录、`limit=0` 检索返回 300 行且 `total=320`；重命名同名目标提示「同一目录下已存在名为「beta.txt」的项目」且文件不动、非法名称与原记录缺失提示不变、正常重命名后磁盘与索引同步；删除磁盘文件后 `FileActions.copyFile` 提示「文件已不存在，请按 F5 更新索引后重试」；移除索引位置返回 `MutationResult` 成功文案并清空统计；扫描不存在的目录时真实 `lstat` 错误（`No such file or directory`）被映射为 `NOT_FOUND`，根目录变为 `unavailable`，fatal 文案为「索引位置「probe8-missing」不存在或已被移动」，异常标签为「路径不存在」
+- 界面实测：325 项索引时摘要栏显示「共索引 325 项 … 仅显示 300 项 · 缩小范围可看到更多」；重启后横幅显示「「probe8-missing」需要重新授权」与「索引位置「probe8-missing」不存在或已被移动」，设置抽屉根目录卡片显示「文件 323 · 文件夹 2 · 耗时 45 ms」，异常列表渲染「权限」「路径不存在」标签
+
+### 改进（体验与健壮性 / 扫描可取消、规模提示与最近耗时）
+
+- **新增扫描取消模块 `core/ScanControl.ets`**（纯逻辑，可单测）：`ScanCancelState(ACTIVE / REQUESTED / HONORED)`、一次性 `ScanCancelToken`（`requestCancel(now?)` 幂等——仅首次返回 true；`abortAtCheckpoint(now?)` 未请求返回 false、请求后首次生效并记录时间、之后持续返回 true；`isRequested / isHonored / state / requestedAt / honoredAt / requestCount / checkpointCount`）、`decideScanCancel(token, phase, now?)`（仅 `ENUMERATING` 阶段调用检查点并返回 `ABORT`；`APPLYING / SAVING` 返回 `CONTINUE` 由调用方延后处理）、`scanCancelledMessage / scanCancelDeferredMessage`、`ScanStopSummary` + `describeScanStop`（批量停止汇总文案）、`LARGE_SCAN_WARN_RECORDS = 50000` + `isLargeScan`
+- **扫描循环可中止且不产生部分结果**：`ScanRequest` 新增 `cancel` 令牌；`FileSystemScanner` 在每个目录入口、每个 32 条目 `STAT_CHUNK` 分块前检查取消，命中后立即退出所有递归层；`ScanOutput` 新增 `cancelled`，为 true 时 `upserts / removedPaths / removedPrefixes / cache / issues` 全部为空，调用方不会误应用半截结果
+- **服务层取消语义（取消后保留旧索引）**：`scanRoot(rootId, full, hooks, batchToken?, cancel?)`——进入时已请求取消则直接返回 `cancelled=true`（不扫描、不占闸门）；枚举阶段或枚举刚结束写入前取消 → 丢弃结果，**索引、目录快照、根目录计数与时间、异常列表、磁盘快照全部保持更新前的内容且不写盘**，上报 `ScanPhase.CANCELLED` 进度与「已停止更新「X」，索引保持为更新前的内容」；写入阶段才收到取消 → 不中途丢弃已写批次，写完当前根目录并落盘后返回 `cancelled=true, cancelDeferred=true` 与「已停止更新：「X」已完成写入」，由页面停止后续根目录。新增 `ScanPhase.CANCELLED`、`ScanReport.cancelled / cancelDeferred`
+- **页面停止按钮与批次停止汇总**：摘要栏右侧固定显示「停止」按钮（固定在右侧，不随左侧进度文字长度移动；扫描中点击后变为「正在停止…」），`stopScan()` 只向本轮令牌请求取消；`runScan` 在根目录循环顶部检查令牌（剩余位置计入「未开始位置数」），结束后用 `describeScanStop` 生成提示（如「已停止更新：已完成 2 个位置，「大目录探针」保持更新前的内容」）；已发现条目达到规模提示阈值时状态文案追加「（条目较多，可随时停止）」，停止请求期间显示「正在停止更新索引…」
+- **设置页展示最近扫描耗时**：根目录卡片新增「· 耗时 286 ms / 1.5 s / 1 分 5 秒」；新增 `formatScanDuration(ms)`（<1s 毫秒、<60s 秒保留 1 位小数、≥60s 分秒、≥1h 小时分，非法值 `0 ms`）；设置面板进度标签支持「已停止」
+- 测试：`scripts/run-core-tests.mjs` 新增 12 个用例（用例总数 120 → 132）：状态/文案/规模阈值常量、令牌初始状态、请求幂等与首次请求时间、检查点语义（未请求不生效 / 首次生效 / 生效后短路 / 生效时间不被覆盖）、默认时间戳与先生效再请求、多令牌隔离（1000 个令牌半数取消）、`decideScanCancel` 4 种令牌状态 × 6 个阶段全矩阵（null 令牌不经过检查点、仅枚举阶段生效、写入阶段保持 `REQUESTED`、未知阶段不中止）、`describeScanStop` 全部文案分支（含负跳过数按 0、入参不被修改）、随机操作序列 20,000 步逐步对照参考模型、50,000 个令牌独立取消/检查稳定性、300,000 轮令牌请求+检查性能（约 5 ms）、`formatScanDuration` 边界与单位换算
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针与慢速扫描，仓库未加测试代码）：
+  - 探针 70 余项全 true：进入前取消（不扫描、`checkpointCount=0`、不占闸门、不生效）；枚举中途取消（令牌生效、检查点 ≥2、`upserts=0`、索引/根目录/异常/磁盘快照逐字节不变、`cancelled` 进度）；枚举结束写入前取消（未进入 `APPLYING`、丢弃已枚举的 6 条记录、旧索引与快照不变）；写入阶段取消（`cancelDeferred=true`、`upserts=6`、根目录计数与时间更新、落盘且另一位置数据保留、最后进度 `CANCELLED`）；批量扫描中取消后 `scanRoot` 对后续位置直接返回取消且不修改该位置、`endScanBatch` 首次 true 重复 false、闸门释放；取消后重新扫描与不传令牌（`cancel=null`）增量扫描均正常
+  - 界面实测：首次扫描大目录时摘要栏显示「正在索引「大目录探针」… 已发现 480 项（条目较多，可随时停止）」与右侧固定「停止」按钮；点击后提示「已停止更新：已完成 2 个位置，「大目录探针」保持更新前的内容」，界面回到「共索引 8 项 / 索引已就绪」，大目录卡片保持「文件 0 · 尚未扫描」（未应用任何部分结果）；索引设置中已扫描位置显示「· 耗时 286 ms」「· 耗时 42 ms」
+
+### 改进（健壮性 / 服务层互斥守卫与统一 busy 结果）
+
+- **新增互斥闸门模块 `core/OperationGate.ets`**（纯逻辑，可单测）：`GateKind(FREE / SCAN_BATCH / ROOT_SCAN / MUTATE)`、`GateLease(token, kind, acquiredAt)`、`OperationGate`（`tryAcquire(kind, now?)` / `release(token)` / `isBusy` / `activeKind` / `activeToken` / `activeSince` / `isScanning` / `holds` / `isBatch` / `permitsScan` 与拒绝/无效释放计数）以及 `gateKindLabel` / `gateBusyMessage` / `isAcquirableKind`。单写者租约：任意时刻至多一个持有者，令牌严格递增永不复用；获取失败不改变任何持有状态；只有当前持有者的令牌能释放租约，过期 / 重复 / 伪造令牌的释放一律无效
+- **服务层统一守卫**：`IndexService` 用 `OperationGate` 取代原 `scanning` 布尔标志；`init` / `addRoot` / `reauthorizeRoot` / `removeRoot` / `renameRecord` / `addExclude` / `removeExclude` / `clearIssues` / `clearGlobalIssues` 统一在入口取 `MUTATE` 租约并覆盖其中的 `await`（如重命名复制回退全程持锁、权限调用与落盘），被占用时返回 `busy=true` 与统一提示（「正在更新索引，请稍候再试」/「正在执行其他修改操作，请稍候再试」），不再依赖调用方自觉检查
+- **跨根目录批量扫描整体持锁**：新增 `beginScanBatch()` / `endScanBatch(token)`；页面 `runScan` 在循环外取批次租约、`finally` 中释放，循环内调用 `scanRoot(rootId, full, hooks, batchToken)` 沿用批次租约，消除「根目录之间服务端未加锁」的窗口；`isScanning()` 在根目录之间保持为 true；未在批次内或令牌已失效的 `scanRoot` 自行获取 `ROOT_SCAN` 租约，被占用时返回 `fatal + busy + errorMessage`
+- **统一 busy 结果**：`InitResult / AddRootResult / RenameResult / MutationResult`（`IndexService.ets`）与 `ScanReport / ExcludeChangeResult`（`Models.ets`）新增 `busy` 字段；`removeRoot` 由 `Promise<boolean>` 改为 `Promise<MutationResult(ok, busy, message)>`、`clearIssues / clearGlobalIssues` 返回 `MutationResult`；页面 `removeRootFlow`、`clearIssuesFlow`、`initialize`（处理 `init.busy`）按结果提示，空闲时的业务错误与提示文案保持原语义；空闲协作式重建（`runIdleCompaction`）在任意占用期间自动延后
+- 测试：`scripts/run-core-tests.mjs` 新增 12 个用例（用例总数 108 → 120）：类别常量/标签/文案、初始状态与三类租约字段语义、3×3 互斥矩阵、`FREE` 不可获取且不计拒绝、释放归属语义（0 / 负数 / 未来令牌 / 重复释放 / 旧令牌不释放新持有者 / 无效释放无副作用）、批量扫描场景（根目录之间持锁、修改与新批次及无令牌扫描被拒、释放后恢复、单根扫描自行持锁）、过期批次令牌不放行、1000 轮令牌单调递增不复用、随机状态机 50,000 步逐步对照参考模型（获取成功 / 被拒 / 有效释放 / 无效释放四类路径全覆盖 + 计数与不变量）、压力 20,000 轮无泄漏最终回到空闲、租约与闸门状态解耦、300,000 次获取+释放性能（约 5 ms）
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针，仓库未加测试代码）：探针 33 项全 true —— 批次租约持有期间 `addRoot / reauthorizeRoot / removeRoot / renameRecord / addExclude / removeExclude / clearIssues / clearGlobalIssues` 均返回 `busy=true` 且提示非空，第二次 `beginScanBatch` 返回 0，无令牌 `scanRoot` 返回 `fatal + busy`，带批次令牌的 `scanRoot` 正常完成且 `isScanning()` 在根目录之间仍为 true，`endScanBatch` 首次 true、重复 false；独立 `scanRoot` 期间 `renameRecord / removeRoot / beginScanBatch` 被拒；空闲后各修改操作恢复 `busy=false`；过期批次令牌调用 `scanRoot` 自动退化为单根扫描完成；界面 F5 批量刷新（快照 `lastScanAt` 前进、状态回到「索引已就绪」）、F2 重命名（磁盘与索引同步更新且 `savedAt` 更新）、设置内「移除索引位置」确认后界面与快照均清零
+
+### 修复（健壮性 / 数据安全）
+
+- **快照加载不再因单条坏记录卡死启动**：新增纯逻辑模块 `core/SnapshotSchema.ets`，把快照解码与校验从 `Persistence` 中抽出并做两级处理：
+  - 顶层损坏（JSON 无法解析、版本不符、`roots / excludes / records / dirCaches` 非数组）→ 整份判损坏，沿用 `*.corrupt-<时间戳>` 隔离并回退空索引；
+  - 单条条目非法或重复（字段缺失/类型错误、非法路径、引用不存在的根目录、`names/sigs` 长度不一致等）→ 逐条剔除并计数（`SnapshotData.dropped*`），其余数据继续可用；记录只信任 `path / isDir / size / mtime / rootId`，派生字段由 `makeFileRecord` 重建；根目录被丢弃时其记录、目录快照与异常一并剔除；重复路径保留最后一条
+- `IndexService.init()` 应用快照的步骤整体包进 `try/catch`：即使校验通过后仍抛异常，也清空状态、隔离坏文件、从空索引启动并登记 `CACHE_CORRUPTED`，不再让异常冒泡导致每次启动都失败
+- 自动修复时保持可用并登记新异常码 `CACHE_REPAIRED`：横幅显示「索引缓存中发现 N 条无效或重复条目，已自动忽略并继续使用其余索引」，设置页异常标签显示「缓存已修复」，本次启动后的保存写回干净快照
+- `Persistence.LoadResult` 新增 `droppedEntries`；`IndexPersistence.quarantine()` 改为公开方法供上层在应用快照异常时调用
+- 测试：`scripts/run-core-tests.mjs` 新增 12 个用例（用例总数 26 → 38），覆盖完整/空快照、顶层损坏、根目录级联剔除、无效记录逐条过滤、重复路径覆盖、根目录字段默认值、目录快照一致性、排除规则与异常过滤、往返幂等、全字段类型变异矩阵（893 组畸形输入不抛出且结果自洽）、100k 条记录 22.8 MB 快照校验与重建性能（实测约 202 ms）
+
+### 修复（性能 / 持久化写入可靠性）
+
+- **快照写入检查短写并校验落地结果**：新增纯逻辑模块 `core/ChunkWrite.ets`（`writeAllChunks`），UTF-8 字节按 1 MiB 分块循环写入并逐次检查 `fs.writeSync` 返回值——短写继续写完剩余字节，返回 `0 / 负数 / 非整数 / NaN / 越界` 或抛异常立即判失败并反馈已写字节数；写入后 `fsync` 并校验临时文件大小必须等于编码后的字节数，再 `rename` 原子替换。修复原先忽略 `writeSync` 返回值、短写时仍报告成功导致快照被静默截断的问题
+- **写入不再阻塞主线程**：新增 `services/SnapshotWriter.ets`（`@Concurrent writeSnapshotTask`），把 UTF-8 编码、分块写入、`fsync`、大小校验与 `rename` 放到 TaskPool 工作线程执行；`IndexPersistence.saveAsync()` 异步返回 `SaveStatus`，TaskPool 提交/执行异常时自动退回当前线程 `saveTextSync()` 按同一套校验流程写入；每次写入使用独立临时名 `*.tmp-<时间戳>-<序号>`，失败清理临时文件
+- **合并去抖与在途互斥**：新增纯逻辑状态机 `core/SaveScheduler.ets`（`SAVE_DEBOUNCE_MS = 400`、`SAVE_MAX_WAIT_MS = 3000`），`IndexService` 用 `requestPersist()` 替代原同步 `persist()`：普通修改合并去抖后落盘、连续修改最长等待 3 秒必落盘一次、同一时刻仅一次保存在途；重命名、扫描收尾与页面销毁前改用 `flushSave()` 立即写入并等待结果；新增 `setOnSaveSettled()` 回调让页面在保存结束后刷新「索引未能写入缓存」横幅
+- **无变化不再重写快照**：`IndexService.init()` 仅在本次启动确实改变了持久化状态（修复缓存条目、授权激活结果变化、新增异常）时才安排保存；修复原先每次启动无条件整份重写快照，导致首次启动就创建空快照、磁盘异常时无改动也会弹出保存失败横幅的问题
+- 测试：`scripts/run-core-tests.mjs` 新增 25 个用例（用例总数 38 → 63）：
+  - `ChunkWrite`：单块/恰好整块/跨块分块偏移与内容一致、空数据、3 种短写策略补齐、返回 `0/负数/越界/小数/NaN/Infinity/非数字` 判失败、回调抛异常保留已写字节数、非法总量不调用回调、40 组随机总量×随机短写与 30 组随机注入失败压测、32 MiB 分块（32 次调用）与 4 KiB 短写吞吐
+  - `SaveScheduler`：初始与空闲态、单次去抖、连续修改重置去抖、持续修改不超过 3 秒上限、`immediate` 立即保存、保存在途时请求合并与完成后续写、`force` 冲洗、完成后再修改重新起算窗口、20000 步随机请求/虚拟定时器驱动的不变量与饥饿检查（11031 次请求 / 830 次落盘）、100 万次调度循环性能（7 ms）
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针与载荷，仓库未加测试代码）：
+  - 全新安装启动：沙箱 `files` 目录为空，不再创建空快照（旧实现会写入 `flashfind-index.json`），界面正常
+  - 干净空快照重启：文件逐字节保持不变（`savedAt` 未更新），无写入标记
+  - 60,002 条记录（含 1 条非法大小 + 1 条重复路径）快照：自动修复为 60,000 条并写回 19.9 MB（约 19 个 1 MiB 块），`.used-taskpool` 标记出现、无 `.used-fallback` 与 `.tmp-*` 残留，应用存活，界面显示「共索引 60,000 项」与修复横幅
+  - 生产路径（无种子钩子）再次重启：快照 `savedAt` 与字节内容保持不变，确认无改动不重写
+  - 人为让 TaskPool 任务抛错：`.used-fallback` 标记新出现，快照仍被正确修复写回（5,000 条），回退同步写入有效
+
+### 修复（数据安全 / 重命名回退路径一致性与元数据）
+
+- **重命名回退全程由日志保护，进程中断后可自动恢复**：新增纯逻辑模块 `core/RenameJournal.ets`（`RenamePhase`、`encodeRenameJournal` / `decodeRenameJournal`、`decideRenameRecovery`、`nextCopyChunk`、`copyPercent`）。当系统授权拒绝直接 `rename`（如 `13900012`）而走「复制为新文件 → 校验 → 删除原文件」时，`IndexService` 先把 `{oldPath, newPath, size, mtime, phase}` 原子写入 `filesDir/flashfind-rename-journal.json`（分块写 + `fsync` + `rename`），删除原文件前把阶段改为 `deleting_old`，完成后清除条目。`init()` 启动时逐条恢复：
+  - 未提交的副本（原文件仍在）→ 删除副本、保留原文件，索引不变；
+  - 原文件已删且新文件存在 → 视为完成，索引迁移到新路径并采用磁盘真实大小 / 修改时间；
+  - 无法判定（原文件与副本并存但大小不一致等）或目录暂不可访问 → 不改动任何文件，交由刷新扫描核对（目录不可访问超过 7 天的日志自动放弃）
+  恢复结果经 `InitResult.recoveredRenames` 返回，并登记新的全局异常 `RENAME_RECOVERED`（设置页标签「重命名已恢复」），顶部横幅汇总「完成 / 回滚 / 待重试」数量
+- **副本真实元数据写回索引**：回退复制产生的新文件具有新的修改时间，`applyRenameToIndex` 支持传入副本的 `size / mtime`，重命名成功后索引与磁盘一致（不再沿用旧 mtime 导致排序、时间筛选和「修改时间」列失准）；直接 `rename` 路径行为不变
+- **流式复制、进度与取消**：回退路径不再调用不可观测的 `fs.copyFile`，改为 1 MiB 分块读取 + 循环补齐短写 + `fsync`，每块让出事件循环并通过 `RenameCopyHooks`（`onCopyStart / onCopyProgress / isCancelled`）报告进度与响应取消；复制后核对副本大小等于原文件且复制期间原文件未被修改；取消或失败自动删除未完成副本并保留原文件（「已取消重命名，原文件未改动」）
+- **回滚失败不再静默**：副本清理失败时保留日志供下次启动重试，并在提示中明确给出需手动删除的副本路径（例如「原文件未改动，但未能自动清理新建的副本，请手动删除：…」）
+- **重命名弹窗显示复制进度并可取消**：进入复制回退后弹窗展示进度条、「系统授权不支持直接改名，正在复制为新文件 N%（已复制 / 总量）」与「取消复制」按钮；成功时提示「已复制为新文件，修改时间已更新」；重命名结果新增 `RenameResult.usedCopyFallback`
+- **修复重命名与扫描收尾可能不写盘**：`IndexService` 新增 `persistNow()`（先 `requestPersist(true)` 标记 dirty 再 `flushSave()`），`renameRecord` 与 `scanRoot` 的收尾保存改走它。此前只调用 `flushSave()`，若当时没有其他未落盘的修改（dirty 为 false）会直接返回，导致重命名后的索引没有写入快照、重启后回退为旧名称（模拟器端到端复现并验证修复）
+- 测试：`scripts/run-core-tests.mjs` 新增 12 个用例（用例总数 63 → 75）：日志编码/解码往返与整体损坏容错、条目级过滤（缺字段/跨目录/非法阶段/非法尺寸等 24 种畸形输入）、同 `oldPath` 保留最后一条与 `newPath` 冲突丢弃后来者、不可变操作与克隆、上限 32 条、恢复判定完整矩阵（两种阶段 × 文件存在性 × 大小，含 0 字节文件）、6 个崩溃点 × 6 种文件大小的状态模拟、2000 轮随机崩溃压力、32 条 × 10,000 轮编解码与判定性能（约 0.6 s）、`nextCopyChunk` 分块规划（含 0 / 整块 / 多块余数累计守恒）、`copyPercent` 边界与单调性
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针与强制回退开关，仓库未加测试代码）：
+  - 自动探针 40 项检查全部通过：启动恢复（回滚未提交副本 + 完成迁移并采用真实 mtime）、复制取消（原文件保留、副本删除、提示文案）、5 MB+123 字节文件强制走复制回退成功（内容校验和一致、进度单调到 100%、旧路径消失、副本真实大小与 mtime 写入索引）、清理后落盘快照包含新记录且旧记录移除、日志清空
+  - 界面实测：`F2` 打开弹窗输入新名称 → 复制中显示进度条与「取消复制」→ 点击取消后弹窗保留并提示「已取消重命名，原文件未改动」→ 再次提交复制成功、列表与详情更新为 `ui-renamed.bin`、快照记录 mtime 与磁盘 `stat` 一致、日志文件清空
+
+### 改进（体验 / 键盘事件路由与模态守卫）
+
+- **新增键盘事件路由模块 `core/KeyRouting.ets`**（纯函数，可单测）：`KeyToken / KeySource / KeyAction`、`KeyInput`、`KeyContext`、`routeKey(input, ctx)`、`shouldConsume(action)`。裁决顺序：非按下事件不处理 → 重命名弹窗仅 `Esc` 关闭、其余 `PASS_THROUGH` 交还输入框 → 设置抽屉仅 `Esc` 关闭、其余 `SWALLOW` 拦截不动作 → 搜索框来源且存在文本选区时 `Ctrl+C / Ctrl+Shift+C` 留给文本复制 → 主界面快捷键（`Ctrl+K`、`F5`、`Esc` 清空搜索 → 取消选中、`F2`、上下方向键、`Enter / Ctrl+Enter`、`Ctrl+C / Ctrl+Shift+C`）
+- **修复弹窗打开时快捷键穿透**：此前 `Ctrl+K` 与 `F5` 在模态判断之前处理——重命名弹窗打开时按 `F5` 会启动扫描（随后确认改名被拒），按 `Ctrl+K` 会把焦点移到背后的搜索框；设置抽屉打开时 `Ctrl+K` / `F5` 也会穿透。现在两者均被模态守卫拦截，重命名弹窗内 `Ctrl+C` 不再复制背后选中的文件；`Esc` 关闭设置抽屉后同时把焦点归还搜索框；`Esc` 清空搜索时同步取消尚在去抖等待中的搜索定时器
+- **修复搜索框内 `Ctrl+C` 误复制文件**：`SearchHeader` 改为通过 `onTextSelectionChange` / `onChange` / `onBlur` 实时上报搜索框是否存在非空文本选区，并按「来源=搜索框」调用页面 `handleKey`。存在文本选区时 `Ctrl+C / Ctrl+Shift+C` 透传为文本复制；不存在选区时（输入查询词后用方向键选结果、焦点仍在搜索框的主流程）仍按全局快捷键复制选中文件 / 路径，不破坏原有键盘工作流
+- **页面接线**：`Index.ets` 的 `handleKey(event, source)` 只负责把 `routeKey` 的裁决经 `applyKeyAction` 落到页面状态（`NONE` 不消费；其余动作含 `PASS_THROUGH` / `SWALLOW` 均消费并 `stopPropagation`）；根容器来源为 `GLOBAL`，搜索框来源为 `TEXT_INPUT`
+- 测试：`scripts/run-core-tests.mjs` 新增 16 个用例（用例总数 92 → 108）：默认构造与 `shouldConsume` 约定、非按下事件全组合不处理、重命名弹窗全组合矩阵（576 组，仅 `Esc` 关闭、其余绝不产生主界面动作，含旧实现中 F5 / Ctrl+K / Ctrl+C 穿透回归断言与 `Ctrl+Esc` 边界）、设置抽屉全组合矩阵（576 组，仅 `Esc` 关闭、其余 `SWALLOW`）、重命名优先于设置抽屉、搜索框文本选区分流（有选区透传 / 无选区回退复制文件 / 全局来源）、`Ctrl+K` 任意来源、`F5` 与修饰键边界、`Esc` 优先级链、`F2` 仅选中且无 `Ctrl`、方向键导航、`Enter / Ctrl+Enter / 选中第一项`、无关按键不消费、全组合笛卡尔积（576 组）+ 5000 组随机不变量、纯函数无副作用（交替上下文 5000 轮 + 重复裁决一致 + 入参不被修改）、300,000 次裁决性能（约 4 ms）
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针，仓库未加测试代码）：选中结果在搜索框聚焦（无文本选区）按 `Ctrl+C` 正常出现「已复制文件…」提示；搜索框内用 `Shift + ←` 选中查询文字后按 `Ctrl+C` 不再出现文件复制提示，`Esc` 清空后 `Ctrl+V` 粘贴出文本 `report`（确认剪贴板为文本而非文件）；重命名弹窗打开时按 `F5` 快照 `savedAt / lastScanAt` 不变且弹窗保持、按 `Ctrl+K` 后输入字符仍进入重命名输入框（搜索框值与结果数不变）；设置抽屉打开时按 `F5` 不触发扫描、按 `Ctrl+K` 抽屉保持打开，`Esc` 后正常关闭并聚焦搜索框
+
+### 改进（性能与响应性 / 搜索与索引应用移出 UI 线程）
+
+- **多词倒排求交**：新增纯逻辑模块 `core/PostingOps.ets`（`intersectTwo` / `intersectAll`）。`SearchIndex` 的候选选择不再只取「某一个词的最短 posting」，而是对每个长度 ≥ 3 的正向文本词，先对其全部三元组 posting 求交，再对多个词的交集按长度从短到长依次求交；读取 posting 时顺带原地剔除已删除（墓碑）记录 id，避免重复结果。任一必需词无 posting 时直接返回空结果
+- **有界 Top-K 取代全量排序**：新增 `core/TopK.ets`（`TopKCollector` / `RankedItem`）。检索不再收集全部命中数组再整体排序，而是用小顶堆保留排序列前 `limit` 项（默认 300），比较次数由 O(n log n) 降为 O(n log K)；堆内比较同分时按入队序号决胜，与稳定全量排序结果逐项一致；`total` 仍为过滤后的精确总数，界面「共 N 项 / 仅显示 300 项」语义不变
+- **协作式检索与界面防抖竞态**：`SearchIndex.searchCooperative(request, control)` 与同步 `search` 共用同一检索上下文，每处理 `chunkSize`（默认 20,000）个候选让出一次事件循环并检查 `shouldCancel`，取消即返回 `null`；`IndexService.searchAsync(request, shouldCancel)` 接入 `yieldToUi`。`pages/Index.ets` 按索引规模分流：≤ 4,000 条同步出结果，超过后异步检索，并用递增 `searchSeq` 丢弃过期结果；协作式检索期间候选 id 做快照、禁止 `compact` 重排 id，避免让出期间增删记录造成结果错位/重复
+- **扫描结果分批写入 + 空闲协作式重建**：`scanRoot` 在应用阶段改为 `beginBulk` → `applyRemovals` / 每批 2,000 条 `addRecordsBatch` → `endBulk(true)`，批次之间让出事件循环并通过 `ScanPhase.APPLYING` 的 `applied / applyTotal` 更新进度，界面状态栏显示「正在更新索引「X」… 写入 x / y 项」。新增 `SearchIndex.compactCooperative` 与 `IndexService.scheduleIdleCompaction`：墓碑达到阈值时不再在扫描/检索/重命名路径同步重建，而是在空闲时分批重建新结构，过程中旧结构继续可查，若期间索引被修改则放弃本次重建并稍后重试
+- **扫描条目上限保护**：新增 `core/ScanBudget.ets`（`MAX_SCAN_RECORDS = 300000`、`ScanBudget`）。`FileSystemScanner` 达到上限后停止收录并登记 `SCAN_LIMIT` 异常（「索引条目已达上限…」），避免误选整盘/主目录导致索引与快照体积失控；`ScanRequest` 新增 `maxRecords` 可覆盖上限
+- **测试**：`scripts/run-core-tests.mjs` 新增 17 个用例（用例总数 75 → 92，并支持异步用例）：`TopKCollector` 边界与与全量稳定排序的随机逐项对照（80 轮 × 5 比较器）、120,000 项 × limit 300 性能（约 62 ms）；`intersectTwo / intersectAll` 边界、不修改入参、600 轮随机性质测试、200k × 200k 求交性能（约 23 ms）；`ScanBudget` 边界与 500 轮随机不变量；多词倒排求交结果与强制全量扫描逐项一致（11 组查询）、Top-K 截断与全量排序前 K 对照（5 种排序 × 两方向）、墓碑剔除与同路径重建无重复；协作式检索与同步结果一致（多 chunkSize）、取消语义、让出期间并发增删（含 3,500 条删除触发 compact 阈值但 id 不重排）、`compactCooperative` 正常/并发/被修改放弃/无需清理；批量应用与 `applyDelta` 等价、越界与 rootId 过滤、`beginBulk/endBulk(suppressCompact)`；200k 记录多词查询（单次约 10–14 ms）与协作式检索（空查询 10 次让出、单次约 14 ms）性能
+- **模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针，仓库未加测试代码）**：24 项检查全部通过——实际创建 5,000 个文件并扫描（5,010 条含目录，耗时约 0.5 s），应用阶段 4 次分批进度事件且 `applied` 单调到达 5,010、`applyTotal` 一致，快照写盘成功；`report` 命中 1,667 条截断为 300、多词 `report doc` 同为 1,667、空查询 5,010、`zzz` 为 0，异步与同步结果逐条一致；取消检索返回 `null`；`maxRecords=1200` 时 `capped=true`、仅产出 1,200 条并登记 `SCAN_LIMIT`；批量删除 3,006 条后墓碑保留、`needsCompact=true`，空闲协作式重建完成后墓碑归零且存活 2,004 条不变。界面实测：状态栏「共索引 5,010 项」、空查询走异步路径显示 300 项，输入 `report` 后显示「找到 1,667 个匹配项 · 5.0 ms · 仅显示 300 项」并高亮命中
+
 ## [1.4.1] - 2026-12-28
 
 ### 新增
