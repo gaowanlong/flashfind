@@ -104,7 +104,9 @@ const NTC = core('Notices.js');
 const SP = core('ScanPolicy.js');
 const CP = core('ClockPolicy.js');
 const FP = core('FsPort.js');
+const A11Y = core('A11y.js');
 const SCANNER = require(path.join(OUT_SERVICES_DIR, 'FileSystemScanner.js'));
+const STR_MOD = require(path.join(OUT_COMMON_DIR, 'Strings.js'));
 const NOTICE = require(path.join(OUT_COMMON_DIR, 'Notice.js'));
 
 let passed = 0;
@@ -5785,6 +5787,95 @@ test('FileSystemScanner：性能（60 目录 × 30 文件全量扫描与无变�
   ok(msFull < 3000, '全量耗时 ' + msFull + ' ms 超阈值');
   ok(msInc < 1000, '无变化增量耗时 ' + msInc + ' ms 超阈值');
   console.log(`    · FileSystemScanner：1,860 条全量 ${msFull} ms，无变化增量 ${msInc} ms（0 次 listFile）`);
+});
+
+// ---------- 无障碍语义文案与共享文案常量（core/A11y / common/Strings，P1-10） ----------
+test('A11y：搜索框语义（匹配范围与限定位置）', () => {
+  eq(A11Y.searchInputA11y(false, ''), '搜索框，搜索文件名，范围：全部位置');
+  eq(A11Y.searchInputA11y(true, ''), '搜索框，搜索文件名与路径，范围：全部位置');
+  eq(A11Y.searchInputA11y(false, '文档'), '搜索框，搜索文件名，限定位置：文档');
+  eq(A11Y.searchInputA11y(true, '项目资料'), '搜索框，搜索文件名与路径，限定位置：项目资料');
+  const desc = A11Y.searchInputDesc();
+  ok(desc.includes('Ctrl + K') && desc.includes('F5') && desc.includes('空格'));
+});
+
+test('A11y：结果行语义（文件 / 文件夹、友好路径、选中态与不泄露完整存储路径）', () => {
+  const now = new Date(2027, 0, 15, 12, 0, 0).getTime();
+  const file = C.makeFileRecord('/storage/Users/currentUser/文档/年度报告.pdf', false, 2048, now - 3600000, 'r1');
+  const t = A11Y.resultRowA11y(file, false, now);
+  ok(t.startsWith('文件 年度报告.pdf，'), t);
+  ok(t.includes(F.fileTypeText(file)));
+  ok(t.includes('位于 ~/文档'));
+  ok(t.includes(F.formatSize(2048, false)));
+  ok(t.includes(F.formatListTime(file.mtime, now)));
+  ok(!t.includes('已选中'));
+  ok(!t.includes('/storage/Users/currentUser'), '使用友好路径，不暴露完整存储路径');
+  const sel = A11Y.resultRowA11y(file, true, now);
+  ok(sel.endsWith('，已选中'));
+  eq(A11Y.resultRowA11y(file, true, now), sel, '纯函数：同输入同输出');
+  const dir = C.makeFileRecord('/storage/Users/currentUser/文档/归档', true, 0, now, 'r1');
+  const dt = A11Y.resultRowA11y(dir, false, now);
+  ok(dt.startsWith('文件夹 归档，'));
+  ok(!dt.includes(' B'), '文件夹不读出大小');
+  ok(A11Y.resultRowDesc(true).startsWith('当前已选中：'));
+  ok(A11Y.resultRowDesc(false).startsWith('按回车打开'));
+});
+
+test('A11y：侧栏索引位置与危险操作按钮语义（四种状态 / 扫描 / 选中 / 非法入参）', () => {
+  const mk = (status, fileCount) => {
+    const r = new M.IndexRoot();
+    r.id = 'r1';
+    r.name = '文档';
+    r.status = status;
+    r.fileCount = fileCount;
+    return r;
+  };
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.READY, 1234), false, false), '索引位置「文档」，1,234 个文件');
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.NEEDS_AUTH, 0), true, false), '索引位置「文档」，需要重新授权，当前已选中');
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.UNAVAILABLE, 0), false, false), '索引位置「文档」，不可访问');
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.EMPTY, 0), false, false), '索引位置「文档」，尚未扫描');
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.READY, 12), true, true), '索引位置「文档」，12 个文件，正在更新索引，当前已选中');
+  eq(A11Y.rootItemA11y(mk(M.RootStatus.READY, -3), false, false), '索引位置「文档」，0 个文件', '负数文件数按 0');
+  eq(A11Y.allRootsItemA11y(3, 12345, false), '全部位置，3 个索引位置，共 12,345 项');
+  eq(A11Y.allRootsItemA11y(0, 0, true), '全部位置，0 个索引位置，共 0 项，当前已选中');
+  eq(A11Y.allRootsItemA11y(-1, NaN, false), '全部位置，0 个索引位置，共 0 项');
+  eq(A11Y.rootItemDesc(true), '当前正在查看该位置的结果，按回车保持不变');
+  eq(A11Y.rootItemDesc(false), '按回车切换到该索引位置的搜索结果');
+  ok(A11Y.addFolderA11y().includes('文件夹选择器'));
+  eq(A11Y.rootReauthA11y('文档'), '重新授权索引位置「文档」，重新选择文件夹并授予访问权限');
+  eq(A11Y.rootRebuildA11y('文档'), '重建索引位置「文档」：忽略目录缓存并完整重新扫描');
+  eq(A11Y.rootRemoveA11y('文档'), '移除索引位置「文档」');
+  eq(A11Y.rootRemoveConfirmA11y('文档'), '确认移除索引位置「文档」，同时删除本地索引缓存');
+  eq(A11Y.rootRemoveCancelA11y('文档'), '取消移除索引位置「文档」');
+  const all = [A11Y.rootReauthA11y('a'), A11Y.rootRebuildA11y('a'), A11Y.rootRemoveA11y('a'),
+    A11Y.rootRemoveConfirmA11y('a'), A11Y.rootRemoveCancelA11y('a')];
+  ok(all.every((s) => s.length > 0 && !s.includes('undefined') && !s.includes('null')));
+});
+
+test('Strings：共享文案常量完整性（非空、无首尾空白、无重复、关键术语一致）', () => {
+  const keys = Object.keys(STR_MOD).filter((k) => k.startsWith('STR_'));
+  ok(keys.length >= 15, '共享文案常量数量 ' + keys.length);
+  const seen = new Map();
+  for (const k of keys) {
+    const v = STR_MOD[k];
+    ok(typeof v === 'string' && v.length > 0, k + ' 必须是非空字符串');
+    eq(v, v.trim(), k + ' 不得包含首尾空白');
+    ok(!/\s{2,}/.test(v), k + ' 不得包含连续空白');
+    ok(!v.includes('undefined') && !v.includes('null'), k + ' 不得包含占位文本');
+    ok(!seen.has(v), k + ' 与 ' + seen.get(v) + ' 文案重复');
+    seen.set(v, k);
+  }
+  eq(STR_MOD.STR_ADD_FOLDER, '添加文件夹');
+  eq(STR_MOD.STR_INDEX_SETTINGS, '索引设置');
+  eq(STR_MOD.STR_REAUTH, '重新授权');
+  eq(STR_MOD.STR_REBUILD, '重建索引');
+  eq(STR_MOD.STR_REMOVE, '移除');
+  eq(STR_MOD.STR_CONFIRM_REMOVE, '确认移除');
+  eq(STR_MOD.STR_CANCEL, '取消');
+  eq(STR_MOD.STR_COPY_DIAGNOSTICS, '复制诊断信息');
+  eq(STR_MOD.STR_FULL_VERIFY, '完整校验全部位置');
+  eq(STR_MOD.STR_DIAGNOSTICS_COPIED, '已复制诊断信息，可直接粘贴到反馈中');
+  eq(STR_MOD.STR_CLIPBOARD_UNAVAILABLE, '复制失败：剪贴板不可用');
 });
 
 // ---------- 输出 ----------

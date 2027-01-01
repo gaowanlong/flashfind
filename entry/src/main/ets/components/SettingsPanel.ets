@@ -22,6 +22,7 @@ import {
   C_TEXT_3,
   C_TEXT_4
 } from '../common/Theme';
+import { STR_COPY_DIAGNOSTICS, STR_FULL_VERIFY, STR_INDEX_SETTINGS } from '../common/Strings';
 import { SectionHeader } from './settings/SectionHeader';
 import { RootsSection } from './settings/RootsSection';
 import { ExcludeSection } from './settings/ExcludeSection';
@@ -74,7 +75,7 @@ export struct SettingsPanel {
   };
 
   @Builder
-  Chip(label: string, disabled: boolean, action: () => void) {
+  Chip(label: string, disabled: boolean, a11y: string, action: () => void) {
     Text(label)
       .fontSize(11.5)
       .fontWeight(FontWeight.Medium)
@@ -82,6 +83,9 @@ export struct SettingsPanel {
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .backgroundColor(disabled ? C_FILL_1 : C_ACCENT_SOFT)
       .borderRadius(8)
+      .focusable(!disabled)
+      .accessibilityLevel(disabled ? 'no' : 'yes')
+      .accessibilityText(a11y)
       .onClick(() => {
         if (!disabled) {
           action();
@@ -128,7 +132,7 @@ export struct SettingsPanel {
   Header() {
     Row() {
       Column() {
-        Text('索引设置')
+        Text(STR_INDEX_SETTINGS)
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(C_TEXT)
@@ -304,12 +308,12 @@ export struct SettingsPanel {
             .alignItems(VerticalAlign.Center)
 
             Row() {
-              this.Chip('复制诊断信息', false, () => {
+              this.Chip(STR_COPY_DIAGNOSTICS, false, '复制诊断信息到剪贴板', () => {
                 this.onCopyDiagnostics();
               })
               Blank()
               if (this.roots.length > 0) {
-                this.Chip('完整校验全部位置', this.scanning, () => {
+                this.Chip(STR_FULL_VERIFY, this.scanning, this.scanning ? '正在更新索引，暂不可完整校验' : '忽略目录缓存，对全部位置执行完整校验', () => {
                   this.onFullRefresh();
                 })
               }

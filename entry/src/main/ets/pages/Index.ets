@@ -51,6 +51,12 @@ import {
   C_TEXT_4,
   SEARCH_INPUT_ID
 } from '../common/Theme';
+import {
+  STR_CLIPBOARD_UNAVAILABLE,
+  STR_COPY_NAME_OK,
+  STR_COPY_PATH_OK,
+  STR_DIAGNOSTICS_COPIED
+} from '../common/Strings';
 import { IndexService, InitResult, RenameCopyHooks, RenameResult } from '../services/IndexService';
 import { IndexController, IndexHost } from '../services/IndexController';
 import { ActionResult, FileActions } from '../services/FileActions';
@@ -575,25 +581,25 @@ struct Index {
         this.toast(res.message);
       }
     } catch (error) {
-      this.toast('复制失败：剪贴板不可用');
+      this.toast(STR_CLIPBOARD_UNAVAILABLE);
     }
   }
 
   private async copyPath(rec: FileRecord): Promise<void> {
     try {
       const res: ActionResult = await FileActions.copyText(rec.path);
-      this.toast(res.ok ? '已复制完整路径' : res.message);
+      this.toast(res.ok ? STR_COPY_PATH_OK : res.message);
     } catch (error) {
-      this.toast('复制失败：剪贴板不可用');
+      this.toast(STR_CLIPBOARD_UNAVAILABLE);
     }
   }
 
   private async copyName(rec: FileRecord): Promise<void> {
     try {
       const res: ActionResult = await FileActions.copyText(rec.name);
-      this.toast(res.ok ? '已复制文件名' : res.message);
+      this.toast(res.ok ? STR_COPY_NAME_OK : res.message);
     } catch (error) {
-      this.toast('复制失败：剪贴板不可用');
+      this.toast(STR_CLIPBOARD_UNAVAILABLE);
     }
   }
 
@@ -855,7 +861,7 @@ struct Index {
     input.saveMessage = this.saveMessage;
     const text: string = buildDiagnostics(input);
     FileActions.copyText(text).then((res: ActionResult) => {
-      this.toast(res.ok ? '已复制诊断信息，可直接粘贴到反馈中' : res.message);
+      this.toast(res.ok ? STR_DIAGNOSTICS_COPIED : res.message);
     });
   }
 
@@ -1134,6 +1140,7 @@ struct Index {
             sizeFilter: $sizeFilter,
             sortBy: this.sortBy,
             queryErrors: this.queryErrors,
+            scopeName: this.activeRootId.length > 0 ? this.rootNameFor(this.activeRootId) : '',
             onQueryChanged: (value: string) => {
               this.scheduleSearch();
             },

@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### 改进（可维护性与无障碍 / 共享文案集中与可点击区域读屏语义，P1-10）
+
+- **新增 `common/Strings.ets`**（共享文案单一来源，15 个 `STR_*` 常量）：`STR_ADD_FOLDER`、`STR_INDEX_SETTINGS`、`STR_REFRESH_INDEX`、`STR_CANCEL`、`STR_CLEAR_ALL`、`STR_REAUTH`、`STR_REBUILD`、`STR_REMOVE`、`STR_CONFIRM_REMOVE`、`STR_COPY_DIAGNOSTICS`、`STR_FULL_VERIFY`、`STR_DIAGNOSTICS_COPIED`、`STR_COPY_PATH_OK`、`STR_COPY_NAME_OK`、`STR_CLIPBOARD_UNAVAILABLE`；`Sidebar` / `EmptyState` / `SettingsPanel` / `RootsSection` / `IssuesSection` 与 `pages/Index.ets`（复制路径 / 复制文件名 / 复制文件失败的 toast）统一引用
+- **新增 `core/A11y.ets`**（无障碍语义纯函数，不依赖 ArkUI）：`searchInputA11y(matchPath, scopeName)` / `searchInputDesc()`、`resultRowA11y(record, selected, dayAnchorMs)` / `resultRowDesc(selected)`、`allRootsItemA11y(count, totalCount, active)`、`rootItemA11y(root, active, scanning)` / `rootItemDesc(active)`、`addFolderA11y()`、`rootReauthA11y(name)`、`rootRebuildA11y(name)`、`rootRemoveA11y(name)`、`rootRemoveConfirmA11y(name)`、`rootRemoveCancelA11y(name)`；结果行语义使用 `friendlyPath` 不暴露 `/storage/Users/currentUser`，文件夹不读出大小；根状态读出「需要重新授权 / 不可访问 / 尚未扫描 / N 个文件」并叠加「正在更新索引 / 当前已选中」；移除确认明确「同时删除本地索引缓存」
+- **组件接线**：`Sidebar`（全部位置 / 根目录项 / 添加文件夹 / 索引设置含异常计数 / 刷新索引）、`ResultRow`、`SearchHeader`（新增 `@Prop scopeName`，`Index.ets` 传入当前活动根目录名）、`RootsSection`（`SmallButton` 新增 `a11y` 参数，移除确认取消与添加文件夹）、`EmptyState`、`IssuesSection`（全部清除）、`SettingsPanel`（`Chip` 新增 `a11y` 参数，扫描中禁用时 `accessibilityLevel('no')`）统一补充 `.focusable(true)` / `.accessibilityLevel('yes')` / `.accessibilityText(...)` / `.accessibilityDescription(...)`
+- 测试：`scripts/run-core-tests.mjs` 新增 4 个用例（用例总数 206 → 210）：搜索框语义、结果行语义（文件 / 文件夹 / 路径缩写 / 选中态）、侧栏索引位置四状态与扫描 / 选中组合及危险操作按钮文案精确断言、`common/Strings.ets` 常量完整性（数量 / 非空 / 无首尾与连续空白 / 无重复 / 关键值）
+- 静态检查扫描 59 个 `.ets` 文件 0 处违规；API 26 release 构建通过
+
 ### 改进（可测试性与质量门槛 / 服务层扫描器单测 + 静态检查与 CI，P1-7 + P2-6）
 
 - **文件系统端口 `core/FsPort.ets`**（纯接口）：`FsStatInfo(isDirectory, isSymbolicLink, size, mtimeMs)` 与 `FsPort`（`lstat`、`listFile`）；生产适配器 `services/SystemFs.ets` 包装 `@kit.CoreFileKit` 的 `fileIo`（`mtime * 1000` 转毫秒）；`FileSystemScanner` 不再直接 import `@kit.CoreFileKit`，`ScanRequest.fs` / `ScanState.fs` 注入端口，`IndexService.scanRoot` 传入 `new SystemFs()`

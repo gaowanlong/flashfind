@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { searchInputA11y, searchInputDesc } from '../core/A11y';
 import {
   FileKind,
   FilterOption,
@@ -51,6 +52,8 @@ export struct SearchHeader {
   @Link sizeFilter: SizeFilter;
   @Prop sortBy: SortBy = SortBy.RELEVANCE;
   @Prop queryErrors: string[] = [];
+  /** 当前限定的索引位置名称（空串表示全部位置），仅用于无障碍语义描述 */
+  @Prop scopeName: string = '';
   onQueryChanged: (value: string) => void = () => {
   };
   onFiltersChanged: () => void = () => {
@@ -344,6 +347,10 @@ export struct SearchHeader {
               '搜索文件名，空格分隔多个关键词同时匹配'
           })
             .id(SEARCH_INPUT_ID)
+            .focusable(true)
+            .accessibilityLevel('yes')
+            .accessibilityText(searchInputA11y(this.matchPath, this.scopeName))
+            .accessibilityDescription(searchInputDesc())
             .layoutWeight(1)
             .height(52)
             .fontSize(16)

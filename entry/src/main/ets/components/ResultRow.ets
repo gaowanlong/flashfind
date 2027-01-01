@@ -1,5 +1,6 @@
 import { FileRecord, SearchHit, TextSegment } from '../core/Models';
 import { toTextSegments } from '../core/Highlights';
+import { resultRowA11y, resultRowDesc } from '../core/A11y';
 import {
   badgeText,
   formatListTime,
@@ -237,6 +238,10 @@ export struct ResultRow {
         this.onSelect(this.hit.record);
       }
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(resultRowA11y(this.hit.record, this.selected, this.dayAnchorMs))
+    .accessibilityDescription(resultRowDesc(this.selected))
     .bindContextMenu(this.RowMenu, ResponseType.RightClick)
   }
 }

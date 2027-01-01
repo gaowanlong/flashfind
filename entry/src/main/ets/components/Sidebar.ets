@@ -1,5 +1,7 @@
 import { IndexRoot, RootStatus, ScanProgress } from '../core/Models';
 import { formatNumber, formatRelativeTime, friendlyPath } from '../core/Formatters';
+import { addFolderA11y, allRootsItemA11y, rootItemA11y, rootItemDesc } from '../core/A11y';
+import { STR_ADD_FOLDER, STR_INDEX_SETTINGS, STR_REFRESH_INDEX } from '../common/Strings';
 import {
   C_ACCENT,
   C_ACCENT_BORDER,
@@ -224,6 +226,10 @@ export struct Sidebar {
     .onClick(() => {
       this.onSelectRoot('');
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(allRootsItemA11y(this.roots.length, this.totalCount, this.activeRootId === ''))
+    .accessibilityDescription('按回车切换到全部位置的搜索结果')
   }
 
   @Builder
@@ -311,6 +317,10 @@ export struct Sidebar {
     .onClick(() => {
       this.onSelectRoot(root.id);
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(rootItemA11y(root, this.activeRootId === root.id, this.scanning && this.scanningRootId === root.id))
+    .accessibilityDescription(rootItemDesc(this.activeRootId === root.id))
   }
 
   @Builder
@@ -327,7 +337,7 @@ export struct Sidebar {
       .borderRadius(6)
       .backgroundColor(C_ACCENT_SOFT)
       .margin({ right: 7 })
-      Text('添加文件夹')
+      Text(STR_ADD_FOLDER)
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(C_ACCENT)
@@ -349,6 +359,10 @@ export struct Sidebar {
     .onClick(() => {
       this.onAddRoot();
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(STR_ADD_FOLDER)
+    .accessibilityDescription(addFolderA11y())
   }
 
   @Builder
@@ -358,7 +372,7 @@ export struct Sidebar {
         .width(16)
         .height(16)
         .fillColor(C_TEXT_2)
-      Text('索引设置')
+      Text(STR_INDEX_SETTINGS)
         .fontSize(13)
         .fontColor(C_TEXT_2)
         .margin({ left: 9 })
@@ -388,6 +402,10 @@ export struct Sidebar {
     .onClick(() => {
       this.onOpenSettings();
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(STR_INDEX_SETTINGS + (this.issueCount > 0 ? '，' + this.issueCount.toString() + ' 条异常待查看' : ''))
+    .accessibilityDescription('打开索引设置抽屉：索引位置、排除规则、异常与诊断信息')
   }
 
   @Builder
@@ -397,7 +415,7 @@ export struct Sidebar {
         .width(16)
         .height(16)
         .fillColor(this.scanning ? C_TEXT_4 : C_TEXT_2)
-      Text(this.scanning ? '正在更新索引' : '刷新索引')
+      Text(this.scanning ? '正在更新索引' : STR_REFRESH_INDEX)
         .fontSize(13)
         .fontColor(this.scanning ? C_TEXT_4 : C_TEXT_2)
         .margin({ left: 9 })
@@ -427,6 +445,10 @@ export struct Sidebar {
         this.onRefreshAll();
       }
     })
+    .focusable(true)
+    .accessibilityLevel('yes')
+    .accessibilityText(this.scanning ? '正在更新索引，请稍候' : STR_REFRESH_INDEX + '，快捷键 F5')
+    .accessibilityDescription('对全部已授权位置执行增量刷新')
   }
 
   @Builder

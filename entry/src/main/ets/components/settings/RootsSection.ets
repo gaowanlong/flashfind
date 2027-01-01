@@ -1,6 +1,21 @@
 import { IndexRoot, RootStatus } from '../../core/Models';
 import { formatNumber, formatRelativeTime, formatScanDuration, friendlyPath } from '../../core/Formatters';
 import {
+  rootReauthA11y,
+  rootRebuildA11y,
+  rootRemoveA11y,
+  rootRemoveCancelA11y,
+  rootRemoveConfirmA11y
+} from '../../core/A11y';
+import {
+  STR_ADD_FOLDER,
+  STR_CANCEL,
+  STR_CONFIRM_REMOVE,
+  STR_REAUTH,
+  STR_REBUILD,
+  STR_REMOVE
+} from '../../common/Strings';
+import {
   C_ACCENT,
   C_ACCENT_BORDER,
   C_ACCENT_SOFT,
@@ -84,7 +99,7 @@ export struct RootsSection {
   }
 
   @Builder
-  SmallButton(label: string, fg: Resource, bg: Resource, borderColor: Resource, action: () => void) {
+  SmallButton(label: string, fg: Resource, bg: Resource, borderColor: Resource, a11y: string, action: () => void) {
     Text(label)
       .fontSize(12)
       .fontWeight(FontWeight.Medium)
@@ -96,6 +111,9 @@ export struct RootsSection {
       .onClick(() => {
         action();
       })
+      .focusable(true)
+      .accessibilityLevel('yes')
+      .accessibilityText(a11y)
   }
 
   @Builder
@@ -211,15 +229,15 @@ export struct RootsSection {
 
       Row() {
         if (root.status === RootStatus.NEEDS_AUTH) {
-          this.SmallButton('重新授权', C_ON_ACCENT, C_ACCENT, C_ACCENT, () => {
+          this.SmallButton(STR_REAUTH, C_ON_ACCENT, C_ACCENT, C_ACCENT, rootReauthA11y(root.name), () => {
             this.onReauth(root.id);
           })
         } else {
-          this.SmallButton('重新授权', C_TEXT_2, C_SURFACE, C_BORDER, () => {
+          this.SmallButton(STR_REAUTH, C_TEXT_2, C_SURFACE, C_BORDER, rootReauthA11y(root.name), () => {
             this.onReauth(root.id);
           })
         }
-        this.SmallButton('重建索引', C_TEXT_2, C_SURFACE, C_BORDER, () => {
+        this.SmallButton(STR_REBUILD, C_TEXT_2, C_SURFACE, C_BORDER, rootRebuildA11y(root.name), () => {
           this.onRebuild(root.id);
         })
         Blank()
@@ -228,14 +246,17 @@ export struct RootsSection {
             .fontSize(11)
             .fontColor(C_RED)
             .margin({ right: 6 })
-          this.SmallButton('确认移除', C_ON_ACCENT, C_RED, C_RED, () => {
+          this.SmallButton(STR_CONFIRM_REMOVE, C_ON_ACCENT, C_RED, C_RED, rootRemoveConfirmA11y(root.name), () => {
             this.confirmRemoveId = '';
             this.onRemoveRoot(root.id);
           })
-          Text('取消')
+          Text(STR_CANCEL)
             .fontSize(12)
             .fontColor(C_TEXT_3)
             .padding({ left: 8, right: 4, top: 5, bottom: 5 })
+            .focusable(true)
+            .accessibilityLevel('yes')
+            .accessibilityText(rootRemoveCancelA11y(root.name))
             .onClick(() => {
               this.confirmRemoveId = '';
             })
@@ -244,7 +265,7 @@ export struct RootsSection {
             .fontSize(11)
             .fontColor(C_TEXT_4)
         } else {
-          this.SmallButton('移除', C_RED, C_SURFACE, C_RED_BORDER, () => {
+          this.SmallButton(STR_REMOVE, C_RED, C_SURFACE, C_RED_BORDER, rootRemoveA11y(root.name), () => {
             this.confirmRemoveId = root.id;
           })
         }
@@ -270,13 +291,16 @@ export struct RootsSection {
           .fontWeight(FontWeight.Bold)
           .fontColor(C_TEXT)
           .layoutWeight(1)
-        Text('+ 添加文件夹')
+        Text('+ ' + STR_ADD_FOLDER)
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(C_ACCENT)
           .padding({ left: 8, right: 8, top: 5, bottom: 5 })
           .borderRadius(7)
           .backgroundColor(C_ACCENT_SOFT)
+          .focusable(true)
+          .accessibilityLevel('yes')
+          .accessibilityText(STR_ADD_FOLDER)
           .onClick(() => {
             this.onAddRoot();
           })

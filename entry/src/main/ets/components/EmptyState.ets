@@ -11,6 +11,7 @@ import {
   C_TEXT_3,
   C_TEXT_4
 } from '../common/Theme';
+import { STR_ADD_FOLDER, STR_INDEX_SETTINGS, STR_REFRESH_INDEX } from '../common/Strings';
 import { formatNumber } from '../core/Formatters';
 
 export enum EmptyMode {
@@ -97,6 +98,9 @@ export struct EmptyState {
       .backgroundColor(C_ACCENT)
       .borderRadius(10)
       .padding({ left: 18, right: 18, top: 10, bottom: 10 })
+      .focusable(true)
+      .accessibilityLevel('yes')
+      .accessibilityText(label)
       .onClick(() => {
         action();
       })
@@ -113,6 +117,9 @@ export struct EmptyState {
       .borderRadius(10)
       .padding({ left: 16, right: 16, top: 10, bottom: 10 })
       .margin({ left: 10 })
+      .focusable(true)
+      .accessibilityLevel('yes')
+      .accessibilityText(label)
       .onClick(() => {
         action();
       })
@@ -172,8 +179,8 @@ export struct EmptyState {
           .margin({ top: 12 })
       } else if (this.mode === EmptyMode.NO_ROOT) {
         Row() {
-          this.PrimaryButton('添加文件夹', this.onAddRoot)
-          this.GhostButton('索引设置', this.onOpenSettings)
+          this.PrimaryButton(STR_ADD_FOLDER, this.onAddRoot)
+          this.GhostButton(STR_INDEX_SETTINGS, this.onOpenSettings)
         }
         .margin({ top: 22 })
 
@@ -183,14 +190,14 @@ export struct EmptyState {
           .margin({ top: 14 })
       } else if (this.mode === EmptyMode.EMPTY_INDEX) {
         Row() {
-          this.PrimaryButton('刷新索引', this.onRefresh)
+          this.PrimaryButton(STR_REFRESH_INDEX, this.onRefresh)
           this.GhostButton('检查索引设置', this.onOpenSettings)
         }
         .margin({ top: 22 })
       } else {
         Row() {
           this.PrimaryButton('清空搜索与筛选', this.onClearAll)
-          this.GhostButton('索引设置', this.onOpenSettings)
+          this.GhostButton(STR_INDEX_SETTINGS, this.onOpenSettings)
         }
         .margin({ top: 22 })
 

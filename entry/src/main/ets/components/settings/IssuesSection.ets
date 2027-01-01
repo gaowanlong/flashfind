@@ -17,6 +17,7 @@ import {
   C_TEXT_3,
   C_TEXT_4
 } from '../../common/Theme';
+import { STR_CLEAR_ALL } from '../../common/Strings';
 
 /**
  * 索引设置 →「异常与提示」分区（P1-1 从 SettingsPanel 拆出）
@@ -101,12 +102,15 @@ export struct IssuesSection {
           .fontColor(C_TEXT)
           .layoutWeight(1)
         if (this.issues.length > 0) {
-          Text('全部清除')
+          Text(STR_CLEAR_ALL)
             .fontSize(12)
             .fontColor(C_TEXT_2)
             .padding({ left: 8, right: 8, top: 5, bottom: 5 })
             .borderRadius(7)
             .backgroundColor(C_FILL_2)
+            .focusable(true)
+            .accessibilityLevel('yes')
+            .accessibilityText('清除全部异常与提示')
             .onClick(() => {
               this.onClearIssues();
             })
