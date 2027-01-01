@@ -29,6 +29,7 @@ import {
   C_TEXT_3,
   C_TEXT_4,
   C_TRACK,
+  C_TRANSPARENT,
   SEARCH_INPUT_ID
 } from '../common/Theme';
 
@@ -190,7 +191,7 @@ export struct SearchHeader {
           .padding({ left: 6, right: 6 })
           .borderRadius(8)
           .backgroundColor(!this.matchPath ? C_SURFACE : Color.Transparent)
-          .shadow(!this.matchPath ? { radius: 4, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: '#00000000' })
+          .shadow(!this.matchPath ? { radius: 4, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: C_TRANSPARENT })
           .onClick(() => {
             if (this.matchPath) {
               this.matchPath = false;
@@ -209,7 +210,7 @@ export struct SearchHeader {
           .padding({ left: 6, right: 6 })
           .borderRadius(8)
           .backgroundColor(this.matchPath ? C_SURFACE : Color.Transparent)
-          .shadow(this.matchPath ? { radius: 4, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: '#00000000' })
+          .shadow(this.matchPath ? { radius: 4, color: C_SHADOW_KNOB, offsetY: 1 } : { radius: 0, color: C_TRANSPARENT })
           .onClick(() => {
             if (!this.matchPath) {
               this.matchPath = true;

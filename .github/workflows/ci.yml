@@ -1,0 +1,36 @@
+name: CI
+
+# 每次 push（main）与 Pull Request 执行快速静态门槛：零依赖，不需要下载鸿蒙 Command Line Tools。
+# 完整发布门禁（静态检查 + 核心/服务层单测与性能阈值 + HAP 构建签名）见 release.yml（v* tag / 手动触发）。
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: 静态检查（scripts/lint-sources.mjs）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 规则自测
+        run: node scripts/lint-sources.mjs --self-test
+
+      - name: 全仓静态检查
+        run: node scripts/lint-sources.mjs

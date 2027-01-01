@@ -28,7 +28,8 @@ import {
   C_TEXT,
   C_TEXT_2,
   C_TEXT_3,
-  C_TEXT_4
+  C_TEXT_4,
+  C_TRANSPARENT
 } from '../common/Theme';
 
 @Component
@@ -212,7 +213,7 @@ export struct Sidebar {
     .backgroundColor(this.activeRootId === '' ? C_SURFACE :
       (this.hoverKey === '__all__' ? C_HOVER_SOFT : Color.Transparent))
     .border({ width: 1, color: this.activeRootId === '' ? C_ACCENT_BORDER : Color.Transparent })
-    .shadow(this.activeRootId === '' ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: '#00000000' })
+    .shadow(this.activeRootId === '' ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: C_TRANSPARENT })
     .onHover((isHover: boolean) => {
       if (isHover) {
         this.hoverKey = '__all__';
@@ -298,7 +299,7 @@ export struct Sidebar {
     .backgroundColor(this.activeRootId === root.id ? C_SURFACE :
       (this.hoverKey === root.id ? C_HOVER_SOFT : Color.Transparent))
     .border({ width: 1, color: this.activeRootId === root.id ? C_ACCENT_BORDER : Color.Transparent })
-    .shadow(this.activeRootId === root.id ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: '#00000000' })
+    .shadow(this.activeRootId === root.id ? { radius: 12, color: C_SHADOW_CARD, offsetY: 3 } : { radius: 0, color: C_TRANSPARENT })
     .margin({ top: 4 })
     .onHover((isHover: boolean) => {
       if (isHover) {

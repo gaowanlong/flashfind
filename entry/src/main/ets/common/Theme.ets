@@ -10,6 +10,9 @@ import { FileKind } from '../core/Models';
  * 约定：组件中禁止再写颜色字面量，一律引用本文件的语义常量。
  */
 
+/** 全透明（阴影关闭等占位场景）；颜色字面量只允许出现在本文件，其余位置一律引用语义常量 */
+export const C_TRANSPARENT: string = '#00000000';
+
 // 背景与容器
 export const C_BG: Resource = $r('app.color.bg');
 export const C_BG_GRAD_START: Resource = $r('app.color.bg_grad_start');

@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### 改进（可测试性与质量门槛 / 服务层扫描器单测 + 静态检查与 CI，P1-7 + P2-6）
+
+- **文件系统端口 `core/FsPort.ets`**（纯接口）：`FsStatInfo(isDirectory, isSymbolicLink, size, mtimeMs)` 与 `FsPort`（`lstat`、`listFile`）；生产适配器 `services/SystemFs.ets` 包装 `@kit.CoreFileKit` 的 `fileIo`（`mtime * 1000` 转毫秒）；`FileSystemScanner` 不再直接 import `@kit.CoreFileKit`，`ScanRequest.fs` / `ScanState.fs` 注入端口，`IndexService.scanRoot` 传入 `new SystemFs()`
+- **服务层单测（Node 侧，内存 `FakeFs` 注入 `FsPort`）**：`scripts/run-core-tests.mjs` 新增编译 `services/` 输出（`@kit.*` 导入替换为自动生成的 no-op 桩），新增 13 个 `FileSystemScanner` 用例（用例总数 193 → 206）：全量扫描缓存 / 签名 / 软链接跳过 / 非法名称 / 进度；增量仅子目录变化时父目录跳过且只重列变化目录；新增 / 删除 / 改名 / 整目录删除；仅 touch 目录无 upsert；原地修改兜底（7 天内直接子文件触发重列、超窗口不触发、近期子目录不触发父目录）；子目录不可读 / 子项不可 stat 时保留旧缓存与旧签名并登记权限异常；根目录失效 fatal（权限 / 不再是目录）与子目录失败不 fatal；排除规则（名称 / 绝对路径 / 相对片段）；取消令牌（预取消不访问文件系统、枚举中途取消不输出部分结果）；收录上限 `capped` 与目录深度上限；异常条数上限 40 与汇总条目；1,860 条全量约 130 ms、无变化增量 0 ms（0 次 `listFile`）
+- **零依赖静态检查 `scripts/lint-sources.mjs`**：7 条规则 `no-console / no-empty-catch / no-any / no-ts-ignore / no-color-literal / no-network / hilog-in-log-only`，支持 `--self-test`（19 组样例自测）与 `--list-rules`；全仓 57 个 `.ets` 文件 + `module.json5` 当前 0 处违规
+- **颜色令牌收口**：`common/Theme.ets` 新增 `C_TRANSPARENT = '#00000000'`，`SearchHeader` / `Sidebar` 中 4 处阴影关闭占位的 `'#00000000'` 改引用 `C_TRANSPARENT`（`no-color-literal` 规则因此可对 `components/`、`pages/` 全面生效）
+- **CI 门禁**：`.github/workflows/release.yml` 在单测前新增「静态检查（自测 + 全仓）」步骤，单测步骤更名为「核心逻辑与服务层单元测试（含性能阈值门禁）」；新增 `.github/workflows/ci.yml`（push main / PR）仅运行 Node lint 规则自测 + 全仓检查
+- API 26 release 构建通过
+
 ### 改进（性能 / 界面时钟按边界刷新，结果行不再随 30 秒时钟重算，P2-5）
 
 - **新增 `core/ClockPolicy.ets`**（纯逻辑，可单测）：`MAX_CLOCK_DELAY_MS = 60000`、`MIN_CLOCK_DELAY_MS = 250`；`startOfLocalDay(nowMs)`（本地日期锚点，非法输入返回 0）、`nextLocalMidnightMs(nowMs)`、`relativeChangeAtMs(ts, nowMs)`（相对时间文案下一次可能变化的时刻：未来 / 刚刚 → `ts + 1 分钟`；分钟 / 小时 / 天桶的下一整单位边界；超过 30 天 → 下一个本地零点；`ts` 非法 → 0）、`nextClockDelayMs(nowMs, timestamps)`（取所有时间戳变化时刻与次日零点的最早者，`+1 ms` 对齐边界后夹在 `[250, 60000]`，`nowMs` 非法返回上限，不修改入参）

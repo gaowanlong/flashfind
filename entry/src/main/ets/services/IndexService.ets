@@ -72,6 +72,7 @@ import {
   upsertRenameEntry
 } from '../core/RenameJournal';
 import { FileSystemScanner, ScanHooks, ScanOutput, ScanRequest } from './FileSystemScanner';
+import { SystemFs } from './SystemFs';
 import { PermissionOutcome, PermissionService } from './PermissionService';
 import { IndexPersistence, LoadResult, PersistedSnapshot } from './Persistence';
 
@@ -1364,7 +1365,8 @@ export class IndexService {
     try {
       hooks.onProgress(this.makeProgress(root, ScanPhase.ENUMERATING, 0, 0, 0, root.path, startedAt));
       const output: ScanOutput = await FileSystemScanner.scan(
-        new ScanRequest(root, this.excludes.slice(), oldCache, effectiveFull, hooks, MAX_SCAN_RECORDS, cancel));
+        new ScanRequest(root, this.excludes.slice(), oldCache, effectiveFull, hooks, new SystemFs(),
+          MAX_SCAN_RECORDS, cancel));
       report.dirsVisited = output.dirsVisited;
       report.dirsSkipped = output.dirsSkipped;
       report.recordsSeen = output.recordsSeen;

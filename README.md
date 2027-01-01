@@ -64,7 +64,8 @@ FlashFind/
 ├── .gitignore                          # 排除构建产物、dist/ 与 signing/ 私密材料
 ├── oh-package.json5 / hvigorfile.ts / hvigor/
 ├── scripts/
-│   ├── run-core-tests.mjs              # 把 core/*.ets 转译后跑 Node 单测与性能冒烟
+│   ├── run-core-tests.mjs              # 把 core/、common/、services/ 转译后跑 Node 单测与性能冒烟（服务层经 FsPort 注入内存 FakeFs）
+│   ├── lint-sources.mjs                # 零依赖静态检查（no-console / no-empty-catch / no-any / no-ts-ignore / no-color-literal / no-network / hilog-in-log-only），带 --self-test
 │   ├── _deveco_env.sh                  # 共用：定位 DevEco Studio（优先 API 26）并导出工具链环境
 │   ├── gen-keys.sh                     # 生成项目专属密钥库 .p12 与证书请求 .csr
 │   ├── sign-hap.sh                     # 调试证书 + 调试 Profile 签名 HAP（可 --install 安装启动）
@@ -90,6 +91,7 @@ FlashFind/
             │   └── Log.ets             # 统一轻量日志（固定 domain/tag 的 hilog 包装，只记场景/错误码/rootId/路径哈希，不记完整路径）
             ├── core/                   # 纯逻辑（可在 Node 中单测，不依赖 ArkUI / 系统 Kit）
             │   ├── Models.ets          # 枚举、FileRecord、查询/结果/扫描/异常等全部数据结构
+            │   ├── FsPort.ets          # 文件系统只读端口：lstat / listFile 接口与 FsStatInfo（扫描器依赖抽象，Node 单测注入内存 FakeFs）
             │   ├── FileClassifier.ets  # 扩展名分类、路径规范化、记录构造、显示名推导
             │   ├── ExcludeRules.ets    # 排除规则规范化与 ExcludeMatcher（目录名/绝对路径/相对片段）
             │   ├── QueryParser.ets     # 查询词法、语法解析、时间/大小边界计算
@@ -116,7 +118,8 @@ FlashFind/
             │   └── SearchIndex.ets     # 内存倒排索引：三元组、过滤、评分、排序、增量变更与压缩
             ├── services/               # 系统能力封装与索引编排
             │   ├── PermissionService.ets  # 文件夹 Picker、URI↔路径、持久化/激活/回收授权
-            │   ├── FileSystemScanner.ets  # 文件树增量扫描器（lstat 分块、快照、删除/异常收集、取消检查点）
+            │   ├── FileSystemScanner.ets  # 文件树增量扫描器（lstat 分块、快照、删除/异常收集、取消检查点；只经 core/FsPort 访问文件系统）
+            │   ├── SystemFs.ets           # 生产环境 FsPort 实现：包装 @kit.CoreFileKit fileIo（lstat mtime 秒 → 毫秒，listFile）
             │   ├── Persistence.ets        # 索引快照原子写入（TaskPool 分块写入 + 同步回退）、损坏隔离（解码校验委托 core/SnapshotSchema）
             │   ├── SnapshotWriter.ets     # @Concurrent 写入任务：UTF-8 编码 → 1 MiB 分块写 → fsync → 大小校验 → rename
             │   ├── IndexService.ets       # 应用层编排：根目录、排除、扫描与修改互斥（OperationGate）、异常、搜索入口、去抖后台保存
@@ -175,7 +178,7 @@ FlashFind/
 ```
 
 `core/` 不导入任何系统 Kit，因此 `scripts/run-core-tests.mjs` 可以直接用 DevEco 自带的 TypeScript
-把 `.ets` 转成 CommonJS 在 Node 中运行（193 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径）、日志路径标识与诊断信息（pathTag 稳定且不含路径内容 / 空输入行结构 / 统计与四种根状态计数 / 保存失败消息压缩与截断 / 最近异常仅列最新 5 条与位置回退文案 / 120 字符边界 / 纯函数不改入参 / 2,000 次生成性能）、快照版本迁移链与内部对象副本（版本边界 / v1→v2→v3 链式迁移 / 缺步骤与异常 / 迁移失败按损坏隔离 / 20,000 次两步迁移性能 / `cloneIssue` 深拷贝与 5,000 条克隆性能）、界面时钟刷新策略（常量与本地日期起点 / 次日零点的跨月跨年闰年边界 / 相对时间各区间边界 / 边界前 1 ms 文案不变且边界时刻必变 / 日期锚点与真实 now 的 `formatListTime` 等价 / 排程延迟的 +1 对齐、上下限夹紧与跨天零点 / 3,000 组随机对照独立参考模型 / 50,000 次相对变化与 2,000×500 排程性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
+把 `.ets` 转成 CommonJS 在 Node 中运行（206 个用例，含异步服务层用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能）、原地修改兜底扫描策略（24 小时自动完整校验边界 / 时钟回拨与非法入参 / 目录签名解析 / 7 天近期窗口边界 / 子目录近期修改不计入 / 4,000 组随机输入对照参考模型 / 10×100,001 条签名判定与 100,000 次解析性能）、隔离文件留存清理与路径安全（隔离前缀识别 / 保留最新 keep 份 / 非隔离文件不参与 / 3,000 组随机列表对照独立参考模型 / 100,000 个文件名筛选性能 / 路径段折叠与相对段识别 / 快照拒绝 `.` 与 `..` 路径）、日志路径标识与诊断信息（pathTag 稳定且不含路径内容 / 空输入行结构 / 统计与四种根状态计数 / 保存失败消息压缩与截断 / 最近异常仅列最新 5 条与位置回退文案 / 120 字符边界 / 纯函数不改入参 / 2,000 次生成性能）、快照版本迁移链与内部对象副本（版本边界 / v1→v2→v3 链式迁移 / 缺步骤与异常 / 迁移失败按损坏隔离 / 20,000 次两步迁移性能 / `cloneIssue` 深拷贝与 5,000 条克隆性能）、界面时钟刷新策略（常量与本地日期起点 / 次日零点的跨月跨年闰年边界 / 相对时间各区间边界 / 边界前 1 ms 文案不变且边界时刻必变 / 日期锚点与真实 now 的 `formatListTime` 等价 / 排程延迟的 +1 对齐、上下限夹紧与跨天零点 / 3,000 组随机对照独立参考模型 / 50,000 次相对变化与 2,000×500 排程性能）、服务层 FileSystemScanner 经 FsPort 注入内存 FakeFs（全量扫描缓存与签名 / 父目录跳过仅重列变化子目录 / 新增删除改名与整目录删除 / 仅 touch 目录 / 原地修改兜底与 7 天窗口 / 近期子目录不触发父目录 / 权限失败保留旧缓存与旧签名 / 根目录 fatal 与子目录不 fatal / 排除规则 / 取消令牌 / 收录与深度上限 / 异常条数上限与汇总 / 1,860 条全量与无变化增量性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/`、`common/`、`services/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型；服务层被测模块（`services/FileSystemScanner.ets` 经 `core/FsPort` 抽象）加载时将 `@kit.*` 导入替换为自动生成的 no-op 桩（`.core-build/stubs/kit.js`），不接触真实系统能力。
 
 ---
 
@@ -183,6 +186,7 @@ FlashFind/
 
 | 模块 | 职责 | 关键点 |
 | --- | --- | --- |
+| `core/FsPort.ets` | `FsStatInfo(isDirectory, isSymbolicLink, size, mtimeMs)`、`FsPort` 接口（`lstat(path): Promise<FsStatInfo>`、`listFile(path): Promise<string[]>`） | 扫描器唯一的文件系统依赖：生产注入 `services/SystemFs`（`@kit.CoreFileKit` 包装），Node 单测注入内存 `FakeFs`（可注入 lstat / listFile 失败与取消触发）；失败时抛含 `code / message` 的对象，由 `core/FileErrors` 统一映射 |
 | `core/Models.ets` | 所有跨层数据契约（含 `cloneIssue(issue)` 异常深拷贝） | 枚举与类全部显式声明类型，兼容 ArkTS 严格模式 |
 | `core/FileClassifier.ets` | 扩展名 → `FileKind`；`normalizeDirPath` / `dirOfPath` / `nameOfPath` / `joinPath` / `makeFileRecord`；`hasRelativeSegment(path)`（检测 `.` / `..` 段）；`collapsePathSegments(path)`（折叠 `.` / `..` 段、根以上 `..` 丢弃）；`pathTag(path)`（日志用路径哈希前 8 位）；顶层目录友好名（Desktop→桌面、Documents→文档、Downloads→下载） | 不跟随符号链接；末尾点 / 隐藏文件扩展名处理 |
 | `core/ExcludeRules.ets` | 规则规范化（trim、去尾部 `/`、反斜杠转 `/`）与 `ExcludeMatcher` | 名称类规则匹配任意层级同名目录；含 `/` 且非绝对路径按路径片段匹配；`isRecordExcluded` 从记录父目录逐级向上检查所有祖先 |
@@ -208,12 +212,13 @@ FlashFind/
 | `core/ChunkWrite.ets` | `WRITE_CHUNK_BYTES = 1 MiB`；`writeAllChunks(totalBytes, writeChunk)` 反复调用写入回调直到全部写完，逐次校验返回值：短写（`0 < n < length`）推进偏移继续写，返回 `0/负数/非整数/NaN/越界` 或回调抛异常均判失败并回报已写字节数 | 纯逻辑：回调由调用方提供（ArkTS 里是 `fs.writeSync`，Node 单测里是模拟 sink），32 MiB / 1 MiB 块与 4 KiB 短写均有用例 |
 | `core/SaveScheduler.ets` | `SAVE_DEBOUNCE_MS = 400`、`SAVE_MAX_WAIT_MS = 3000`；`request(now, immediate)` 返回下次保存延迟、`take(now, force)` 取走并进入在途、`complete(now)` 返回后续延迟、`nextDelay(now)` 查询剩余延迟 | 合并去抖 + 最长等待上限 + 同一时刻仅一次保存在途 + `immediate/force` 供重命名、扫描收尾与退出前立即冲洗 |
 | `core/RenameJournal.ets` | `RenamePhase`（`copying` / `deleting_old`）、`decodeRenameJournal` / `encodeRenameJournal`（容忍损坏、逐条校验、同 `oldPath` 保留最后一条、`newPath` 冲突丢弃后来者、上限 32 条）、`decideRenameRecovery(entry, oldExists, newExists, newSize)` 纯函数判定、`nextCopyChunk` / `copyPercent` | 所有删除只在能确认副本由本次操作创建时进行；无法判定（如原文件与副本并存但大小不一致）一律保留现状交由重扫描核对；`upsert / remove / setRenamePhase` 均为不可变操作 |
+| `services/SystemFs.ets` | `SystemFs implements FsPort`：`lstat(path)`（`fs.lstat` → `FsStatInfo`，`mtime * 1000` 转毫秒）、`listFile(path)`（`fs.listFile`） | 生产环境唯一直接触碰 `@kit.CoreFileKit` 只读扫描能力的适配器；错误对象（`BusinessError`）原样上抛，不吞错、不改写错误码 |
 | `services/PermissionService.ets` | `pickFolder`（`DocumentViewPicker` + `DocumentSelectMode.FOLDER`、`maxSelectNumber=1`）；`pathFromUri`（`uri.URI(uri).path`）；`toOpenableUri`；`persistRead` / `activateRead` / `revokeRead`；`canUseFolderPicker` / `canPersist`（`canIUse` 能力查询） | 授权模式优先 `READ_MODE \| WRITE_MODE`、失败降级只读；`PermissionOutcome(ok, message, writable)` 标记写入能力；持久化失败不抛错，交由上层降级并提示 |
-| `services/FileSystemScanner.ets` | 递归目录树，快照对比，产出 `ScanOutput`（`upserts`、`removedPaths`、`removedPrefixes`、`cache`、`issues`、`capped`、`cancelled`、`fatal*`）；`ScanRequest.maxRecords` 可覆盖单次扫描条目上限、`ScanRequest.cancel` 传入取消令牌 | 见 §5.3 增量扫描；每个目录入口与每个 `STAT_CHUNK`（32 个条目）分块前检查取消令牌；被取消时 `ScanOutput.cancelled=true` 且 `upserts / removals / cache / issues` 全部为空（不输出任何部分结果）；达到 `ScanBudget` 上限时登记 `SCAN_LIMIT`（「索引条目已达上限…」）并提前结束本次收录 |
+| `services/FileSystemScanner.ets` | 递归目录树，快照对比，产出 `ScanOutput`（`upserts`、`removedPaths`、`removedPrefixes`、`cache`、`issues`、`capped`、`cancelled`、`fatal*`）；`ScanRequest.fs` 注入 `FsPort`（生产 `SystemFs`，单测内存 `FakeFs`）；`ScanRequest.maxRecords` 可覆盖单次扫描条目上限、`ScanRequest.cancel` 传入取消令牌 | 见 §5.3 增量扫描；只读扫描仅依赖 `core/FsPort`（已在 Node 侧用内存文件系统覆盖 13 组用例，见 §9.2）；每个目录入口与每个 `STAT_CHUNK`（32 个条目）分块前检查取消令牌；被取消时 `ScanOutput.cancelled=true` 且 `upserts / removals / cache / issues` 全部为空（不输出任何部分结果）；达到 `ScanBudget` 上限时登记 `SCAN_LIMIT`（「索引条目已达上限…」）并提前结束本次收录 |
 | `services/Persistence.ets` | 快照读写（`filesDir/flashfind-index.json`）；解码委托 `core/SnapshotSchema`；顶层损坏隔离（改名 `*.corrupt-<ts>`）并返回 `corrupted`，逐条剔除时返回 `droppedEntries`，旧版本迁移成功时返回 `migratedFrom`；写入：UTF-8 编码后按 1 MiB 分块写临时文件（`core/ChunkWrite` 校验短写）→ `fsync` → 校验临时文件大小等于字节数 → `rename` 原子替换；每次写入使用独立临时名 `*.tmp-<时间戳>-<序号>`，失败清理 | `saveAsync` 经 `SnapshotWriter.writeSnapshotTask` 在 TaskPool 工作线程执行编码与写盘，序列化（`JSON.stringify`）仍在调用线程；TaskPool 提交/执行异常自动退回 `saveTextSync` 在当前线程按同一流程写入；写入失败返回 `SaveStatus` 而不抛错；`quarantine()` 供上层在应用快照异常时隔离坏文件；`cleanupQuarantine(keep = 1)` 在启动加载后清理历史隔离文件仅保留最新 1 份（不触碰快照本体与临时文件，失败静默） |
 | `services/SnapshotWriter.ets` | `@Concurrent writeSnapshotTask(tempPath, filePath, text): string`：编码 → 分块写 → `fsync` → 大小校验 → `rename`，返回空串表示成功、非空为失败原因（内联关闭 fd 与清理临时文件） | 跨线程只传递字符串；与 `Persistence.saveTextSync` 共用同一套 `ChunkWrite` 校验逻辑 |
 | `services/IndexService.ets` | 持有索引、根目录、排除规则、目录快照、异常列表；提供 `init/addRoot/reauthorizeRoot/removeRoot/scanRoot/canScanIncremental/addExclude/removeExclude/clearIssues/search/renameRecord` 等；扫描串行化、去重异常、上限 80 条；保存经 `requestPersist(immediate)` 去抖合并 / `persistNow()` 标记并立即冲洗 / `flushSave()` 仅冲洗未落盘修改 / `setOnSaveSettled(cb)` 回填状态 | `init`：解码后的快照在 try/catch 中应用，异常按缓存损坏隔离并回到空索引；有剔除条目时登记 `CACHE_REPAIRED` 异常并继续使用其余索引；随后按 `filesDir/flashfind-rename-journal.json` 恢复上次被中断的回退式重命名（回滚未提交副本或完成索引迁移，登记 `RENAME_RECOVERED` 并返回 `recoveredRenames`）；**仅当本次启动改变了持久化状态（修复缓存、授权激活结果变化、新增异常、恢复完成）才安排保存**；`renameRecord(oldPath, newName, hooks?)` 校验名称/冲突 → 真实改名；系统拒绝 rename 时文件走流式复制回退（1 MiB 分块、进度回调、可取消、fsync 后校验大小与原文件未变、写日志后再删原文件，副本真实 mtime/size 写入索引，失败/取消回滚并清理副本，清理失败明确提示手动删除路径）→ 同步索引/子树/目录快照并 `persistNow()`；扫描收尾同样 `persistNow()`；其他设置类修改只 `requestPersist()` 去抖后台落盘；`searchAsync(request, shouldCancel)` 走协作式检索（每 20,000 候选让出一次，取消返回 null）；`scanRoot(..., cancel?)` 支持取消令牌：进入前已请求取消则直接返回 `cancelled=true` 且不扫描，枚举阶段取消则丢弃结果、索引 / 目录快照 / 根目录状态 / 异常列表与磁盘快照全部保持原样且不写盘，写入阶段取消则写完当前根目录并落盘后返回 `cancelled=true, cancelDeferred=true`；应用阶段按每批 2,000 条写入索引（`beginBulk` → `applyRemovals` / `addRecordsBatch` → `endBulk(true)`），批次间让出并上报 `APPLYING` 进度（`applied / applyTotal`）；扫描与检索结束后通过 `scheduleIdleCompaction` 定时调用 `compactCooperative` 空闲分批重建；UI 只读副本 |
-| `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`，含背景/侧栏/选中/强调渐变与卡片/浮层阴影）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色、`RENAME_INPUT_ID` | 组件禁止硬编码颜色；浅/深色各 80 个同名令牌定义在 `resources/base` 与 `resources/dark`，随颜色模式自动切换 |
+| `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`，含背景/侧栏/选中/强调渐变与卡片/浮层阴影）、`C_TRANSPARENT = '#00000000'`（阴影关闭占位；颜色字面量只允许出现在本文件）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色、`RENAME_INPUT_ID` | 组件禁止硬编码颜色（`scripts/lint-sources.mjs` 的 `no-color-literal` 规则强制）；浅/深色各 80 个同名令牌定义在 `resources/base` 与 `resources/dark`，随颜色模式自动切换 |
 | `services/AppearanceService.ets` | 外观偏好读写（Preferences）、`ColorMode` 映射、`apply`（`ApplicationContext.setColorMode`） | 取值与 `ConfigurationConstant.ColorMode` 一致：`-1` 跟随系统 / `1` 浅色 / `0` 深色 |
 | `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`，80+ 扩展名 MIME 映射；带 `type` 失败后不带 `type` 重试，仍失败回退文件管理器并提示）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyFile`（`accessSync` 校验存在/可访问 → `MIMETYPE_TEXT_URI` 写入文件 URI，供其他应用粘贴读取）、`copyText`（系统剪贴板文本） | 统一返回 `ActionResult(ok, message)`；`open` / `copyFile` 失败不会静默 |
 | `services/IndexController.ets` | 页面操作控制器（P1-1 从 `Index.ets` 抽出）：`IndexHost` 回调集合（onToast / onDataChanged / onSearch / onOpenSettings / onActiveRoot / onScanState）；`refreshOnStartup / refreshAll(full) / runScan(ids, full) / stopScan()` 扫描编排与批量租约、根目录切换 `selectRoot / setActiveRoot`、`addRootFlow / reauthorizeFlow / removeRootFlow / addExcludeFlow / removeExcludeFlow / clearIssuesFlow` | 流程逻辑不再与 ArkUI 页面状态耦合：控制器持有当前 `activeRootId`、扫描令牌与最近进度，通过 `IndexHost` 推送扫描状态与提示；`runScan` 根目录循环、取消令牌与汇总文案语义与原页面逐行等价 |
@@ -607,13 +612,14 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 ```
 
 - 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 与 `common/*.ets` 按相对目录结构转译到 `.core-build/core`、`.core-build/common` 后执行。
-- 当前结果：**193/193 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选、2,000 次诊断信息生成、20,000 次两步快照迁移、5,000 条异常克隆、50,000 次相对时间变化计算、2,000×500 个时间戳排程等性能用例输出。
+- 当前结果：**206/206 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案、10×100,001 条目录签名判定、100,000 个文件名隔离清理筛选、2,000 次诊断信息生成、20,000 次两步快照迁移、5,000 条异常克隆、50,000 次相对时间变化计算、2,000×500 个时间戳排程、FileSystemScanner 1,860 条全量与无变化增量（约 130 ms / 0 ms）等性能用例输出。
 - 顶部横幅与扫描文案专项（14 例）：空输入与根目录查找、保存失败、重新授权与持久化去重、不可访问根目录、全局异常上限与回退、其余异常聚合、`dismissedIds` 过滤、纯函数无副作用、20,000 组随机输入对照独立参考模型、50,000 条异常派生性能（实测 < 10 ms，阈值 500 ms）、`describeScanStatus` 取消/写入/枚举/规模阈值/千分位/负数边界与 100,000 次调用性能（实测 < 20 ms，阈值 500 ms）。
 - 原地修改兜底专项（8 例）：兜底常量与 Limits 一致、`shouldAutoFull` 24 小时间隔边界 / 缺失 / 时钟回拨 / 非法入参、签名解析（名称含分隔符与畸形签名）、`dirNeedsFullListing` 7 天窗口边界与非法入参、子目录近期修改不触发父目录重列、`describeFullScanAge` 全分支、4,000 组随机输入对照独立参考模型、10×100,001 条签名判定与 100,000 次解析性能（实测约 90 ms / 10 ms，阈值 500 ms）。
 - 隔离文件清理与路径安全专项（7 例）：隔离前缀识别（空后缀 / 快照本体 / 临时文件 / 非隔离文件均不匹配）、保留最新 keep 份并兼容 keep ≤ 0、NaN mtime 视为最旧与同时间名称升序、非隔离文件永不入选、入参不被修改、3,000 组随机列表对照独立参考模型、100,000 个文件名筛选性能（实测 1 ms，阈值 500 ms）、`collapsePathSegments` 绝对/相对/根以上/反斜杠/`...` 边界、`hasRelativeSegment` 不误伤隐藏文件与含点文件名、快照拒绝含 `.` / `..` 段的记录 / 根目录 / 目录缓存且不影响合法快照。
 - 日志路径标识与诊断信息专项（7 例）：`pathTag` 稳定、长度 ≤ 8、不含路径内容；空输入与最小输入输出行结构；索引统计千分位与四种根目录状态计数；保存失败无消息 / 有消息 / 空白压缩与截断；最近异常最多 5 条（最新在前）、根名 / 已移除的位置 / 全局回退文案、空 detail 不追加括号；消息与详情 120 字符边界与单行压缩；纯函数不改入参、2,000 次生成性能（实测约 17 ms，阈值 500 ms）。
 - 快照版本迁移与副本安全专项（6 例）：`migrateSnapshot` 版本边界 / 非法入参 / 目标版本无效 / 版本超前、v1→v2→v3 链式迁移（乱序步骤取首个、调用顺序、不改入参）、缺步骤 / 步骤抛错 / 结果无效 / 步骤版本错误 / 重复步骤、旧版本快照解码集成 `migratedFrom` 且非法版本按损坏隔离、20,000 次两步迁移性能（实测约 10 ms，阈值 500 ms）、`cloneIssue` 深拷贝与 5,000 条克隆性能（实测约 1 ms，阈值 500 ms）。
 - 界面时钟刷新策略专项（6 例）：`MAX_CLOCK_DELAY_MS = 60000` / `MIN_CLOCK_DELAY_MS = 250` 常量、本地日期起点与次日零点（跨月 / 跨年 / 闰年 / 非法输入）；`relativeChangeAtMs` 各区间边界（未来与「刚刚」→ `ts + 1 分钟`、分钟桶、小时桶、天桶、超 30 天 → 次日本地零点、非法入参返回 0）；日期锚点与真实 `now` 的 `formatListTime` 400 组随机等价、相对时间在边界前 1 ms 不变且边界时刻必变、30 天阈值；`nextClockDelayMs` 取最早变化、`+1 ms` 对齐、上下限夹紧、跨天零点优先、不改入参；3,000 组随机输入对照穷举候选边界的独立参考模型；50,000 次相对变化计算与 2,000×500 个时间戳排程性能（实测各约 5 ms，阈值 500 ms）。
+- 服务层扫描器专项（13 例，`services/FileSystemScanner.ets` 经 `core/FsPort` 注入内存 `FakeFs`）：全量扫描的目录缓存 / 签名 / 软链接跳过 / 非法名称过滤 / 进度回调；增量扫描仅子目录变化时父目录跳过且只重列变化目录；新增 / 删除 / 改名 / 整目录删除（`removedPaths` 与 `removedPrefixes`）；仅 touch 目录不产生 upsert；原地修改兜底（7 天内直接子文件触发重列、超窗口不触发）与近期子目录不触发父目录；子目录不可读 / 子项不可 stat 时保留旧缓存与旧签名（不误报删除）并登记权限异常；根目录失效 fatal（权限 / 不再是目录）与子目录失败不 fatal；排除规则（名称 / 绝对路径 / 相对片段）；取消令牌（预取消不访问文件系统、枚举中途取消不输出部分结果）；收录上限 `capped` 与目录深度上限；异常条数上限 40 与汇总条目；1,860 条全量约 130 ms、无变化增量 0 ms（0 次 `listFile`）。
 
 ### 9.3 真机验证清单（建议）
 
@@ -637,6 +643,20 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 手动破坏 `filesDir/flashfind-index.json`（写入非法 JSON）后启动：验证缓存损坏横幅、`.corrupt-*` 备份文件生成与空索引回退。
 - 快照版本迁移：把 `flashfind-index.json` 的 `version` 改为 `0` 或 `2`（高于当前）后启动，应按顶层损坏隔离、回退空索引并提示「索引缓存损坏…」；`version` 保持 `1` 时正常加载、不出现迁移提示，且无变化重启不改写快照。
 - 界面时钟刷新：侧栏「共 N 项 · X 分钟前更新」与设置抽屉「更新于 / 上次完整校验 X 前」在分钟边界附近（而非固定整 30 秒节拍）自动跳变；跨天零点后结果行的「今天 HH:MM」自动变为「昨天 HH:MM」；连续观察多个跨分钟边界时结果列表不出现整列重绘闪烁；切换到后台或退出后再返回，时间自动校正、无崩溃或定时器泄漏（保存回调不会在页面销毁后重新挂起定时器）。
+
+### 9.4 静态检查与 CI 门槛（P2-6）
+
+- **零依赖静态检查 `scripts/lint-sources.mjs`**（本地与 CI 共用，无第三方依赖）：
+  ```bash
+  node scripts/lint-sources.mjs --self-test   # 先验证 lint 自身规则（19 组样例）
+  node scripts/lint-sources.mjs --list-rules  # 列出规则
+  node scripts/lint-sources.mjs               # 扫描 entry/src/main/ets/**/*.ets 与 module.json5
+  ```
+  规则共 7 条：`no-console`（禁止 `console.*`，统一 `common/Log.ets`）、`no-empty-catch`（禁止空 `catch` / 空 `.catch()` 回调，必须有日志、提示或说明注释）、`no-any`（禁止 `any` 注解 / 断言）、`no-ts-ignore`（禁止 `@ts-ignore` / `@ts-nocheck` / `@ts-expect-error`）、`no-color-literal`（`components/` 与 `pages/` 禁止 `#hex` / `rgb()` / `rgba()` 字面量，统一 `common/Theme.ets`，仅 `Theme.ets` 自身允许定义常量）、`no-network`（禁止 `@kit.NetworkKit` / `@ohos.net.*` / `fetch` 引用，`module.json5` 不得申请 `ohos.permission.INTERNET`）、`hilog-in-log-only`（直接调用 `hilog` 仅允许 `common/Log.ets` 与 `entryability/`）。当前全仓 57 个 `.ets` 文件 0 处违规。
+- **CI 门禁**：
+  - `.github/workflows/ci.yml`（push `main` / Pull Request）：仅运行 lint 规则自测 + 全仓静态检查（仅需 Node，无需下载 Command Line Tools，数十秒内完成）。
+  - `.github/workflows/release.yml`（`v*` tag / 手动触发）：构建签名前依次执行静态检查（自测 + 全仓）与 `scripts/run-core-tests.mjs`（206 个用例，含 60k / 200k 查询、200k×200k 求交、服务层扫描器 1,860 条全量 / 增量等性能阈值断言），任一失败即中止发布。
+- 说明：`hvigorw` / CLT 未提供可独立运行的 ArkTS CodeLinter CLI（本机 DevEco 26 的 `tools/` 下无 `codelinter`），因此以仓库内零依赖 lint 承担同等门禁职责，并额外覆盖项目特有的隐私约束（`no-network` / `hilog-in-log-only`）。
 - 最大窗口/最小窗口(1024×640)、高 DPI 缩放下三栏与详情面板排版。
 
 ---
@@ -651,6 +671,7 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 重命名依赖授权目录的写入能力：部分系统中文件夹授权允许读写文件内容但拒绝直接 `rename`（返回 `13900012`），此时文件改名回退为同目录流式复制 + 校验 + 删除原文件：重命名弹窗显示复制进度并可取消，新文件的修改时间变为改名时间（索引同步为磁盘真实 mtime）；复制 / 删除中途进程被杀时，下次启动按重命名日志自动回滚未提交副本或完成索引迁移。该回退不保留硬链接与扩展属性；文件夹改名与仅大小写改名在该环境下仍需到文件管理器中操作。
 - 文件关联类型由系统默认应用决定；MIME 表覆盖常见文档/图片/音视频/压缩包，未知类型退回 `application/octet-stream`。
 - 复制文件依赖系统剪贴板的 URI 授权机制与接收应用对文件粘贴的支持，且一次仅复制当前选中的单个文件/文件夹（多选批量复制尚未支持）；仅接受文本/图片的输入框可能忽略文件 URI，此时可打开文件或改用「复制完整路径」。
+- 服务层自动化测试边界：`FileSystemScanner` 已通过 `core/FsPort` 注入内存文件系统在 Node 侧完整覆盖；`Persistence`（依赖真实临时文件 / TaskPool）、`IndexService`（编排 Service 与系统权限）、`PermissionService` / `FileActions`（Picker / 剪贴板 / 文件管理器）与 ArkUI 组件仍依赖 §9.3 真机验证清单。完整集成自动化需引入 `ohosTest`（hypium）或把 `hdc uitest` 真机流程脚本化，需在具备稳定模拟器 / 真机的环境中进行。
 
 ---
 

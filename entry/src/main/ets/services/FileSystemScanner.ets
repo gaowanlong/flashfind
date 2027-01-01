@@ -1,5 +1,5 @@
-import { fileIo as fs } from '@kit.CoreFileKit';
 import { DirCacheEntry, FileRecord, IndexIssue, IndexRoot, IssueCode, ScanPhase, ScanProgress } from '../core/Models';
+import { FsPort, FsStatInfo } from '../core/FsPort';
 import { ExcludeMatcher } from '../core/ExcludeRules';
 import { isSafeEntryName, joinPath, makeFileRecord, pathTag } from '../core/FileClassifier';
 import { logWarn } from '../common/Log';
@@ -37,18 +37,21 @@ export class ScanRequest {
   /** true = 忽略缓存并重新枚举全部目录（首次索引 / 重建索引 / 排除规则变化后） */
   full: boolean;
   hooks: ScanHooks;
+  /** 文件系统只读端口（生产为 SystemFs，单测为内存 FakeFs） */
+  fs: FsPort;
   /** 本次扫描最多收录的条目数（默认 MAX_SCAN_RECORDS；超出登记 SCAN_LIMIT 并停止收录） */
   maxRecords: number;
   /** 取消令牌：在每个目录入口与每个条目分块前检查；为 null 表示本次扫描不可取消 */
   cancel: ScanCancelToken | null;
 
   constructor(root: IndexRoot, rules: string[], dirCache: Map<string, DirCacheEntry>, full: boolean, hooks: ScanHooks,
-    maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
+    fs: FsPort, maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
     this.root = root;
     this.rules = rules;
     this.dirCache = dirCache;
     this.full = full;
     this.hooks = hooks;
+    this.fs = fs;
     this.maxRecords = maxRecords;
     this.cancel = cancel;
   }
@@ -96,6 +99,7 @@ class ScanState {
   newCache: Map<string, DirCacheEntry> = new Map();
   full: boolean;
   hooks: ScanHooks;
+  fs: FsPort;
   upserts: FileRecord[] = [];
   removedPaths: string[] = [];
   removedPrefixes: string[] = [];
@@ -121,12 +125,13 @@ class ScanState {
   currentPath: string = '';
 
   constructor(root: IndexRoot, matcher: ExcludeMatcher, oldCache: Map<string, DirCacheEntry>, full: boolean,
-    hooks: ScanHooks, maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
+    hooks: ScanHooks, fs: FsPort, maxRecords: number = MAX_SCAN_RECORDS, cancel: ScanCancelToken | null = null) {
     this.root = root;
     this.matcher = matcher;
     this.oldCache = oldCache;
     this.full = full;
     this.hooks = hooks;
+    this.fs = fs;
     this.cancel = cancel;
     this.budget = new ScanBudget(maxRecords);
     this.startedAt = Date.now();
@@ -196,17 +201,17 @@ async function yieldToUi(state: ScanState): Promise<void> {
   state.lastYieldAt = Date.now();
 }
 
-async function statChild(parentPath: string, name: string): Promise<ChildStat> {
+async function statChild(state: ScanState, parentPath: string, name: string): Promise<ChildStat> {
   const result: ChildStat = new ChildStat();
   result.name = name;
   const fullPath: string = joinPath(parentPath, name);
   try {
-    const st: fs.Stat = await fs.lstat(fullPath);
+    const st: FsStatInfo = await state.fs.lstat(fullPath);
     result.ok = true;
-    result.isDir = st.isDirectory();
-    result.isSymbolicLink = st.isSymbolicLink();
+    result.isDir = st.isDirectory;
+    result.isSymbolicLink = st.isSymbolicLink;
     result.size = st.size;
-    result.mtime = st.mtime * 1000;
+    result.mtime = st.mtimeMs;
   } catch (error) {
     result.ok = false;
     result.code = errorCodeOf(error);
@@ -242,7 +247,7 @@ export class FileSystemScanner {
     const startedAt: number = Date.now();
     const matcher: ExcludeMatcher = new ExcludeMatcher(request.rules);
     const state: ScanState = new ScanState(request.root, matcher, request.dirCache, request.full, request.hooks,
-      request.maxRecords, request.cancel);
+      request.fs, request.maxRecords, request.cancel);
     const output: ScanOutput = new ScanOutput();
     output.rootId = request.root.id;
     output.full = request.full;
@@ -298,8 +303,8 @@ export class FileSystemScanner {
     let dirMtime: number = preMtime;
     if (dirMtime < 0) {
       try {
-        const dirStat: fs.Stat = await fs.lstat(path);
-        if (!dirStat.isDirectory()) {
+        const dirStat: FsStatInfo = await state.fs.lstat(path);
+        if (!dirStat.isDirectory) {
           const code: IssueCode = IssueCode.IO_ERROR;
           if (depth === 0) {
             state.fatal = true;
@@ -309,7 +314,7 @@ export class FileSystemScanner {
           addIssue(state, code, path, '不是有效目录，已跳过', '');
           return;
         }
-        dirMtime = dirStat.mtime * 1000;
+        dirMtime = dirStat.mtimeMs;
       } catch (error) {
         const code: IssueCode = issueCodeForError(error);
         logWarn('scan', 'dir-unreadable rootId=' + state.root.id + ' code=' + code + ' depth=' + depth.toString() +
@@ -358,7 +363,7 @@ export class FileSystemScanner {
     state.dirsVisited++;
     let rawNames: string[];
     try {
-      rawNames = await fs.listFile(path);
+      rawNames = await state.fs.listFile(path);
     } catch (error) {
       const code: IssueCode = issueCodeForError(error);
       if (depth === 0) {
@@ -406,7 +411,7 @@ export class FileSystemScanner {
         }
       }
       const stats: ChildStat[] = await Promise.all(chunk.map((childName: string) =>
-        statChild(path, childName)));
+        statChild(state, path, childName)));
       for (let i = 0; i < stats.length; i++) {
         const st: ChildStat = stats[i];
         const childPath: string = joinPath(path, st.name);

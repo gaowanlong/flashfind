@@ -16,9 +16,12 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const CORE_DIR = path.join(ROOT, 'entry/src/main/ets/core');
 const COMMON_DIR = path.join(ROOT, 'entry/src/main/ets/common');
+const SERVICES_DIR = path.join(ROOT, 'entry/src/main/ets/services');
 const OUT_DIR = path.join(ROOT, '.core-build');
 const OUT_CORE_DIR = path.join(OUT_DIR, 'core');
 const OUT_COMMON_DIR = path.join(OUT_DIR, 'common');
+const OUT_SERVICES_DIR = path.join(OUT_DIR, 'services');
+const OUT_STUBS_DIR = path.join(OUT_DIR, 'stubs');
 
 // TypeScript 查找顺序：官方 Command Line Tools（CI / 无 IDE）→ DevEco Studio（用户目录、系统目录）
 const HOME_DIR = process.env.HOME || '';
@@ -46,8 +49,21 @@ const ts = require(tsPath);
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 fs.mkdirSync(OUT_CORE_DIR, { recursive: true });
 fs.mkdirSync(OUT_COMMON_DIR, { recursive: true });
-// 保持 core/ 与 common/ 的相对目录结构，使 core 中的 `../common/Notice` 导入可被 Node 解析
-for (const [srcDir, outDir] of [[CORE_DIR, OUT_CORE_DIR], [COMMON_DIR, OUT_COMMON_DIR]]) {
+fs.mkdirSync(OUT_SERVICES_DIR, { recursive: true });
+fs.mkdirSync(OUT_STUBS_DIR, { recursive: true });
+// Node 单测环境没有鸿蒙系统能力：@kit.* 导入统一替换为 no-op 桩（只影响被加载模块的日志等旁路调用，
+// 服务层通过 core/FsPort 注入内存文件系统，不依赖真实 fileIo）
+fs.writeFileSync(path.join(OUT_STUBS_DIR, 'kit.js'), [
+  '// 由 scripts/run-core-tests.mjs 自动生成：@kit.* no-op 桩（仅 Node 单测使用）',
+  'const noop = function () {};',
+  'module.exports = {',
+  '  hilog: { debug: noop, info: noop, warn: noop, error: noop, fatal: noop, isLoggable: function () { return false; } }',
+  '};',
+  ''
+].join('\n'));
+const rewriteKitRequires = (code) => code.replace(/require\((["'])@kit\.[^"']+\1\)/g, 'require("../stubs/kit.js")');
+// 保持 core/ 与 common/ 与 services/ 的相对目录结构，使跨目录相对导入（core ↔ common、services → core/common）可被 Node 解析
+for (const [srcDir, outDir] of [[CORE_DIR, OUT_CORE_DIR], [COMMON_DIR, OUT_COMMON_DIR], [SERVICES_DIR, OUT_SERVICES_DIR]]) {
   for (const file of fs.readdirSync(srcDir)) {
     if (!file.endsWith('.ets')) continue;
     const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
@@ -59,7 +75,7 @@ for (const [srcDir, outDir] of [[CORE_DIR, OUT_CORE_DIR], [COMMON_DIR, OUT_COMMO
       },
       fileName: file.replace(/\.ets$/, '.ts')
     });
-    fs.writeFileSync(path.join(outDir, file.replace(/\.ets$/, '.js')), out.outputText);
+    fs.writeFileSync(path.join(outDir, file.replace(/\.ets$/, '.js')), rewriteKitRequires(out.outputText));
   }
 }
 
@@ -87,6 +103,8 @@ const LIM = core('Limits.js');
 const NTC = core('Notices.js');
 const SP = core('ScanPolicy.js');
 const CP = core('ClockPolicy.js');
+const FP = core('FsPort.js');
+const SCANNER = require(path.join(OUT_SERVICES_DIR, 'FileSystemScanner.js'));
 const NOTICE = require(path.join(OUT_COMMON_DIR, 'Notice.js'));
 
 let passed = 0;
@@ -5300,6 +5318,473 @@ test('ClockPolicy：性能（50,000 次相对变化计算 + 2,000×500 个时间
   ok(ms1 < 500, '50,000 次相对变化耗时 ' + ms1 + ' ms 超阈值');
   ok(ms2 < 500, '2,000×500 排程耗时 ' + ms2 + ' ms 超阈值');
   console.log(`    · ClockPolicy：50,000 次相对变化 ${ms1} ms，2,000×500 时间戳排程 ${ms2} ms`);
+});
+
+// ---------- 服务层：FileSystemScanner（经 core/FsPort 注入内存 FakeFs，P1-7） ----------
+const ffE = (code, message) => { const err = new Error(message); err.code = code; return err; };
+const FF_EPERM = () => ffE(13900012, 'Permission denied');
+const FF_ENOTPERM = () => ffE(13900001, 'Operation not permitted');
+const FF_ENOENT = () => ffE(13900002, 'No such file or directory');
+
+/** 内存文件系统：实现 core/FsPort 的 lstat / listFile，记录调用并可注入失败与取消触发 */
+class FakeFs {
+  constructor() {
+    this.nodes = new Map();
+    this.children = new Map();
+    this.listFail = new Map();
+    this.lstatFail = new Map();
+    this.listCalls = [];
+    this.lstatCalls = [];
+    this.onList = null;
+    this.addDir('/root', 1000);
+  }
+  _link(parent, name) {
+    if (!this.children.has(parent)) this.children.set(parent, new Set());
+    this.children.get(parent).add(name);
+  }
+  _unlink(parent, name) {
+    if (this.children.has(parent)) this.children.get(parent).delete(name);
+  }
+  addDir(path, mtimeMs) {
+    const idx = path.lastIndexOf('/');
+    const parent = idx <= 0 ? '/' : path.substring(0, idx);
+    const name = path.substring(idx + 1);
+    if (idx > 0 && !this.nodes.has(parent)) this.addDir(parent, mtimeMs);
+    this.nodes.set(path, { kind: 'dir', mtimeMs, size: 0 });
+    if (!this.children.has(path)) this.children.set(path, new Set());
+    this._link(parent, name);
+    return this;
+  }
+  addFile(dir, name, size, mtimeMs) {
+    const p = dir === '/' ? '/' + name : dir + '/' + name;
+    this.nodes.set(p, { kind: 'file', mtimeMs, size });
+    this._link(dir, name);
+    return p;
+  }
+  addLink(dir, name, mtimeMs) {
+    const p = dir === '/' ? '/' + name : dir + '/' + name;
+    this.nodes.set(p, { kind: 'link', mtimeMs, size: 0 });
+    this._link(dir, name);
+    return p;
+  }
+  addRawName(dir, name) {
+    this._link(dir, name);
+  }
+  setMtime(path, mtimeMs) {
+    const n = this.nodes.get(path);
+    if (n) n.mtimeMs = mtimeMs;
+  }
+  removePath(path) {
+    const idx = path.lastIndexOf('/');
+    this._unlink(idx <= 0 ? '/' : path.substring(0, idx), path.substring(idx + 1));
+    this.nodes.delete(path);
+    this.children.delete(path);
+    return this;
+  }
+  removeTree(path) {
+    const prefix = path + '/';
+    for (const key of Array.from(this.nodes.keys())) {
+      if (key === path || key.startsWith(prefix)) {
+        this.nodes.delete(key);
+        this.children.delete(key);
+      }
+    }
+    const idx = path.lastIndexOf('/');
+    this._unlink(idx <= 0 ? '/' : path.substring(0, idx), path.substring(idx + 1));
+    return this;
+  }
+  async lstat(path) {
+    this.lstatCalls.push(path);
+    if (this.lstatFail.has(path)) throw this.lstatFail.get(path);
+    const n = this.nodes.get(path);
+    if (!n) throw FF_ENOENT();
+    return new FP.FsStatInfo(n.kind === 'dir', n.kind === 'link', n.size, n.mtimeMs);
+  }
+  async listFile(path) {
+    this.listCalls.push(path);
+    if (this.onList) {
+      const err = this.onList(path);
+      if (err) throw err;
+    }
+    if (this.listFail.has(path)) throw this.listFail.get(path);
+    const n = this.nodes.get(path);
+    if (!n || n.kind !== 'dir') throw FF_ENOENT();
+    return Array.from(this.children.get(path) || new Set());
+  }
+}
+
+const ffRoot = (path = '/root', name = '测试') => {
+  const r = new M.IndexRoot();
+  r.id = 'r1';
+  r.path = path;
+  r.name = name;
+  return r;
+};
+const ffScan = (fake, opts = {}) => SCANNER.FileSystemScanner.scan(new SCANNER.ScanRequest(
+  opts.root || ffRoot(), opts.rules || [], opts.cache || new Map(),
+  opts.full !== undefined ? opts.full : true, opts.hooks || new SCANNER.ScanHooks(), fake,
+  opts.maxRecords, opts.cancel || null));
+const ffPaths = (list) => list.map((r) => r.path).sort();
+const ffSorted = (arr) => arr.slice().sort();
+
+test('FileSystemScanner：全量扫描构建目录缓存与记录（多层目录 / 隐藏文件 / 软链接 / 非法名称 / 进度）', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/docs', 2000);
+  fake.addFile('/root', 'a.txt', 10, 1500);
+  fake.addFile('/root', '.hidden', 3, 1600);
+  fake.addFile('/root/docs', 'b.md', 20, 1700);
+  const link = fake.addLink('/root', 'link', 1800);
+  fake.addRawName('/root', 'bad/name');
+  fake.addRawName('/root', '..');
+  fake.addRawName('/root', '');
+  const progresses = [];
+  const hooks = new SCANNER.ScanHooks();
+  hooks.onProgress = (p) => progresses.push(p);
+  const out = await ffScan(fake, { hooks });
+  eq(out.full, true);
+  eq(out.fatal, false);
+  eq(out.cancelled, false);
+  eq(out.capped, false);
+  deepEq(ffPaths(out.upserts), ['/root/.hidden', '/root/a.txt', '/root/docs', '/root/docs/b.md']);
+  const dirRec = out.upserts.find((r) => r.path === '/root/docs');
+  eq(dirRec.isDir, true);
+  eq(dirRec.size, 0, '目录记录 size 固定为 0');
+  eq(out.upserts.find((r) => r.path === '/root/a.txt').size, 10);
+  eq(out.upserts.find((r) => r.path === '/root/a.txt').mtime, 1500);
+  ok(!out.upserts.some((r) => r.path === link), '符号链接不收录');
+  eq(out.cache.size, 2);
+  const rootEntry = out.cache.get('/root');
+  eq(rootEntry.mtime, 1000);
+  deepEq(rootEntry.names, ['.hidden', 'a.txt', 'docs']);
+  deepEq(rootEntry.dirNames, ['docs']);
+  deepEq(rootEntry.sigs, ['.hidden\u00011600\u00013', 'a.txt\u00011500\u000110', 'docs\u00012000\u00010']);
+  ok(progresses.length > 0, '应产生进度回调');
+  eq(progresses[0].rootId, 'r1');
+  eq(out.dirsVisited, 2);
+  eq(out.issues.length, 0);
+});
+
+test('FileSystemScanner：增量扫描仅子目录变化时父目录跳过、只重列变化目录', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/docs', 2000);
+  fake.addDir('/root/docs/sub', 2100);
+  fake.addFile('/root', 'a.txt', 10, 1500);
+  fake.addFile('/root/docs', 'b.md', 20, 1700);
+  fake.addFile('/root/docs/sub', 'c.txt', 5, 2050);
+  const first = await ffScan(fake);
+  eq(first.upserts.length, 5);
+  eq(first.cache.size, 3);
+  // 第二轮：仅在 sub 下新增文件并推进 sub 的 mtime；docs 与 root 的 mtime 不变
+  fake.addFile('/root/docs/sub', 'd.txt', 7, 3000);
+  fake.setMtime('/root/docs/sub', 3000);
+  fake.listCalls.length = 0;
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  deepEq(fake.listCalls, ['/root/docs/sub'], '只有变化目录被重新列举');
+  deepEq(ffPaths(out.upserts), ['/root/docs/sub/d.txt']);
+  eq(out.removedPaths.length, 0);
+  eq(out.removedPrefixes.length, 0);
+  eq(out.dirsSkipped, 2, 'root 与 docs 跳过');
+  eq(out.dirsVisited, 1);
+  const subEntry = out.cache.get('/root/docs/sub');
+  deepEq(subEntry.names, ['c.txt', 'd.txt']);
+  eq(subEntry.mtime, 3000);
+  eq(out.cache.get('/root').mtime, 1000, '跳过目录沿用旧缓存');
+});
+
+test('FileSystemScanner：增量扫描识别新增 / 删除 / 改名 / 整目录删除', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/docs', 2000);
+  fake.addDir('/root/old_dir', 2500);
+  fake.addFile('/root/old_dir', 'x.txt', 4, 2400);
+  fake.addFile('/root', 'a.txt', 10, 1500);
+  fake.addFile('/root', 'old_name.txt', 11, 1600);
+  fake.addFile('/root/docs', 'b.md', 20, 1700);
+  const first = await ffScan(fake);
+  eq(first.upserts.length, 6);
+  // 根目录变化：删除 a.txt、old_name.txt 改名为 new_name.txt、删除 old_dir、新增 z.txt
+  fake.removePath('/root/a.txt');
+  fake.removePath('/root/old_name.txt');
+  fake.addFile('/root', 'new_name.txt', 12, 1600);
+  fake.removeTree('/root/old_dir');
+  fake.addFile('/root', 'z.txt', 8, 3100);
+  fake.setMtime('/root', 3200);
+  fake.listCalls.length = 0;
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  deepEq(ffSorted(out.upserts.map((r) => r.path)), ['/root/new_name.txt', '/root/z.txt']);
+  deepEq(ffSorted(out.removedPaths), ['/root/a.txt', '/root/old_name.txt']);
+  deepEq(out.removedPrefixes, ['/root/old_dir']);
+  ok(!out.cache.has('/root/old_dir'), '已删除目录的缓存不保留');
+  ok(!out.cache.has('/root/old_dir/x.txt'), '已删除目录下旧缓存不保留');
+  deepEq(ffSorted(out.cache.get('/root').names), ['docs', 'new_name.txt', 'z.txt']);
+  deepEq(out.cache.get('/root').dirNames, ['docs']);
+  ok(!fake.listCalls.includes('/root/docs'), 'docs 未变化，不重新列举');
+  ok(fake.listCalls.includes('/root'));
+});
+
+test('FileSystemScanner：目录 mtime 变化但子项签名未变时不产生 upsert 或删除', async () => {
+  const fake = new FakeFs();
+  fake.addFile('/root', 'a.txt', 10, 1500);
+  fake.addDir('/root/docs', 2000);
+  fake.addFile('/root/docs', 'b.md', 20, 1700);
+  const first = await ffScan(fake);
+  fake.setMtime('/root', 9000); // 仅 touch 目录
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  eq(out.upserts.length, 0);
+  eq(out.removedPaths.length, 0);
+  eq(out.removedPrefixes.length, 0);
+  eq(out.recordsSeen, 0);
+  eq(out.cache.get('/root').mtime, 9000, '缓存 mtime 更新');
+  eq(out.dirsVisited, 1);
+});
+
+test('FileSystemScanner：增量扫描的原地修改兜底（近期子文件触发重列，超窗口旧文件不触发）', async () => {
+  const now = Date.now();
+  // 场景 1：目录 mtime 未变，但旧缓存中有 7 天内修改过的直接子文件 → 强制重新列举
+  const fake = new FakeFs();
+  const recent = fake.addFile('/root', 'note.txt', 12, now - 5000);
+  fake.setMtime('/root', 1000);
+  const first = await ffScan(fake);
+  fake.nodes.get(recent).mtimeMs = now - 1000;
+  fake.nodes.get(recent).size = 40;
+  fake.listCalls.length = 0;
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  deepEq(fake.listCalls, ['/root'], '近期子文件触发父目录重新列举');
+  deepEq(ffPaths(out.upserts), ['/root/note.txt']);
+  eq(out.upserts[0].size, 40);
+  eq(out.upserts[0].mtime, now - 1000);
+  eq(out.removedPaths.length, 0);
+  // 场景 2：仅存在超过 7 天的旧文件 → 不触发重列，原地改写不被发现（符合窗口设计）
+  const fake2 = new FakeFs();
+  const old = fake2.addFile('/root', 'archive.log', 30, now - 8 * 86400000);
+  fake2.setMtime('/root', 1000);
+  const base2 = await ffScan(fake2);
+  fake2.nodes.get(old).mtimeMs = now - 7.9 * 86400000;
+  fake2.nodes.get(old).size = 44;
+  fake2.listCalls.length = 0;
+  const out2 = await ffScan(fake2, { full: false, cache: base2.cache });
+  eq(fake2.listCalls.length, 0, '超过 7 天窗口的目录不重列');
+  eq(out2.upserts.length, 0);
+  eq(out2.dirsSkipped, 1);
+});
+
+test('FileSystemScanner：子目录内的近期修改只重列子目录，不触发父目录重列', async () => {
+  const now = Date.now();
+  const fake = new FakeFs();
+  fake.addFile('/root', 'old.txt', 10, now - 10 * 86400000);
+  fake.addDir('/root/sub', 1000);
+  const live = fake.addFile('/root/sub', 'live.txt', 5, now - 2000);
+  const first = await ffScan(fake);
+  fake.nodes.get(live).mtimeMs = now - 500;
+  fake.nodes.get(live).size = 9;
+  fake.listCalls.length = 0;
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  deepEq(fake.listCalls, ['/root/sub'], '父目录不重列，仅子目录因自身近期签名重列');
+  deepEq(ffPaths(out.upserts), ['/root/sub/live.txt']);
+  eq(out.upserts[0].size, 9);
+  eq(out.cache.get('/root').mtime, 1000);
+});
+
+test('FileSystemScanner：子目录不可读 / 子项不可 stat 时保留旧缓存与旧签名并登记权限异常', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/locked', 2000);
+  fake.addFile('/root/locked', 'secret.txt', 6, 1900);
+  fake.addFile('/root', 'keep.txt', 8, 1800);
+  const first = await ffScan(fake);
+  eq(first.upserts.length, 3);
+  // 根目录重列：locked 目录变化但 listFile 失败；keep.txt 与新增 broken.txt 的 lstat 失败
+  fake.setMtime('/root', 5000);
+  fake.setMtime('/root/locked', 6000);
+  fake.listFail.set('/root/locked', FF_EPERM());
+  fake.lstatFail.set('/root/keep.txt', FF_ENOTPERM());
+  fake.addFile('/root', 'broken.txt', 1, 5100);
+  fake.lstatFail.set('/root/broken.txt', FF_EPERM());
+  const out = await ffScan(fake, { full: false, cache: first.cache });
+  eq(out.fatal, false);
+  eq(out.removedPaths.length, 0, '失败项不得被当作删除');
+  eq(out.removedPrefixes.length, 0);
+  deepEq(ffPaths(out.upserts), ['/root/locked'], '仅 lstat 成功且签名变化的目录产生 upsert');
+  ok(out.cache.has('/root/locked'), '旧目录缓存保留');
+  deepEq(out.cache.get('/root/locked').names, ['secret.txt']);
+  eq(out.cache.get('/root/locked'), first.cache.get('/root/locked'), '保留的是旧缓存对象');
+  const rootEntry = out.cache.get('/root');
+  ok(rootEntry.names.includes('locked'));
+  ok(rootEntry.names.includes('keep.txt'), 'lstat 失败的旧子项保留旧签名');
+  eq(rootEntry.sigs[rootEntry.names.indexOf('keep.txt')], 'keep.txt\u00011800\u00018');
+  ok(!rootEntry.names.includes('broken.txt'), '无旧记录且 lstat 失败的新项不收录');
+  // keep.txt 的失败只保留旧签名（不登记异常），broken.txt 与 locked 目录各登记 1 条
+  eq(out.issues.length, 2);
+  ok(out.issues.every((i) => i.code === M.IssueCode.PERMISSION_DENIED));
+});
+
+test('FileSystemScanner：根目录不可访问 / 不再是目录时 fatal；子目录 lstat 失败不 fatal', async () => {
+  const fake = new FakeFs();
+  fake.addFile('/root', 'a.txt', 1, 100);
+  const first = await ffScan(fake);
+  fake.lstatFail.set('/root', FF_EPERM());
+  const denied = await ffScan(fake, { full: false, cache: first.cache });
+  eq(denied.fatal, true);
+  eq(denied.fatalCode, M.IssueCode.PERMISSION_DENIED);
+  eq(denied.fatalMessage, FE.scanFatalMessage('测试', M.IssueCode.PERMISSION_DENIED));
+  eq(denied.upserts.length, 0);
+  eq(denied.issues.length, 1);
+  eq(denied.issues[0].code, M.IssueCode.PERMISSION_DENIED);
+  ok(denied.issues[0].message.includes('测试'));
+  // 根路径变成普通文件
+  const fake2 = new FakeFs();
+  fake2.removeTree('/root');
+  fake2.addFile('/', 'root', 5, 500);
+  const notDir = await ffScan(fake2);
+  eq(notDir.fatal, true);
+  eq(notDir.fatalCode, M.IssueCode.IO_ERROR);
+  eq(notDir.fatalMessage, '「测试」不再是有效目录');
+  eq(notDir.issues.length, 1);
+  eq(notDir.issues[0].message, '不是有效目录，已跳过');
+  // 子目录 lstat 失败：不 fatal，旧子树保留，不误报删除
+  const fake3 = new FakeFs();
+  fake3.addDir('/root/sub', 100);
+  fake3.addFile('/root/sub', 'x.txt', 3, 90);
+  fake3.addFile('/root', 'a.txt', 2, 80);
+  const base = await ffScan(fake3);
+  fake3.setMtime('/root', 200);
+  fake3.lstatFail.set('/root/sub', FF_EPERM());
+  const out3 = await ffScan(fake3, { full: false, cache: base.cache });
+  eq(out3.fatal, false, '子目录失败不应导致整次扫描 fatal');
+  eq(out3.issues.length, 0, '旧目录 lstat 抖动时保留旧签名与旧子树，不重复登记异常');
+  eq(out3.upserts.length, 0);
+  ok(out3.cache.has('/root/sub'), '旧子目录缓存保留');
+  eq(out3.cache.get('/root/sub'), base.cache.get('/root/sub'));
+  eq(out3.removedPrefixes.length, 0);
+  eq(out3.removedPaths.length, 0);
+});
+
+test('FileSystemScanner：排除规则跳过目录及其整棵子树（名称 / 绝对路径 / 相对片段）', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/node_modules', 100);
+  fake.addFile('/root/node_modules', 'dep.js', 1, 100);
+  fake.addDir('/root/private', 100);
+  fake.addFile('/root/private', 'secret.txt', 1, 100);
+  fake.addDir('/root/docs', 100);
+  fake.addDir('/root/docs/draft', 100);
+  fake.addFile('/root/docs/draft', 'wip.md', 1, 100);
+  fake.addDir('/root/docs/draft2', 100);
+  fake.addFile('/root/docs/draft2', 'final.md', 1, 100);
+  fake.addFile('/root/docs', 'readme.md', 1, 100);
+  const out = await ffScan(fake, { rules: ['node_modules', '/root/private', 'docs/draft'] });
+  deepEq(ffPaths(out.upserts),
+    ['/root/docs', '/root/docs/draft2', '/root/docs/draft2/final.md', '/root/docs/readme.md']);
+  ok(!out.cache.has('/root/node_modules'));
+  ok(!out.cache.has('/root/private'));
+  ok(!out.cache.has('/root/docs/draft'));
+  deepEq(out.cache.get('/root').dirNames, ['docs']);
+  ok(!fake.listCalls.includes('/root/node_modules'), '被排除目录不列举');
+  ok(!fake.listCalls.includes('/root/private'));
+  ok(fake.listCalls.includes('/root/docs/draft2'));
+});
+
+test('FileSystemScanner：取消令牌（进入前已取消 / 枚举中途取消）均不输出任何部分结果', async () => {
+  const fake = new FakeFs();
+  fake.addDir('/root/docs', 200);
+  fake.addFile('/root', 'a.txt', 1, 100);
+  fake.addFile('/root/docs', 'b.md', 1, 150);
+  const pre = new SCN.ScanCancelToken();
+  eq(pre.requestCancel(Date.now()), true);
+  const out1 = await ffScan(fake, { cancel: pre });
+  eq(out1.cancelled, true);
+  eq(out1.upserts.length, 0);
+  eq(out1.removedPaths.length, 0);
+  eq(out1.removedPrefixes.length, 0);
+  eq(out1.cache.size, 0);
+  eq(out1.issues.length, 0);
+  eq(fake.listCalls.length, 0, '预取消不访问文件系统');
+  eq(fake.lstatCalls.length, 0);
+  // 枚举中途：列 /root/docs 时请求取消，后续分块检查点生效
+  const fake2 = new FakeFs();
+  fake2.addDir('/root/docs', 200);
+  fake2.addFile('/root', 'a.txt', 1, 100);
+  fake2.addFile('/root/docs', 'b.md', 1, 150);
+  const mid = new SCN.ScanCancelToken();
+  fake2.onList = (path) => {
+    if (path === '/root/docs') mid.requestCancel(Date.now());
+    return null;
+  };
+  const out2 = await ffScan(fake2, { cancel: mid });
+  eq(out2.cancelled, true);
+  eq(out2.upserts.length, 0);
+  eq(out2.removedPaths.length, 0);
+  eq(out2.removedPrefixes.length, 0);
+  eq(out2.cache.size, 0);
+  eq(out2.issues.length, 0);
+  ok(out2.dirsVisited >= 1);
+  ok(fake2.listCalls.includes('/root/docs'));
+});
+
+test('FileSystemScanner：收录上限 capped 与目录深度上限', async () => {
+  const fake = new FakeFs();
+  for (let i = 0; i < 5; i++) fake.addFile('/root', 'f' + i + '.txt', 1, 100);
+  const out = await ffScan(fake, { maxRecords: 2 });
+  eq(out.capped, true);
+  eq(out.upserts.length, 2);
+  eq(out.issues.length, 1);
+  eq(out.issues[0].code, M.IssueCode.SCAN_LIMIT);
+  ok(out.issues[0].message.includes('已达上限（2 条）'));
+  // 深度：root 下 41 层目录，depth 41 的分支被跳过
+  const deep = new FakeFs();
+  let cur = '/root';
+  for (let d = 1; d <= 41; d++) {
+    cur = cur + '/d' + d;
+    deep.addDir(cur, 100 + d);
+  }
+  deep.addFile(cur, 'leaf.txt', 1, 200);
+  const out2 = await ffScan(deep);
+  eq(out2.capped, false);
+  eq(out2.fatal, false);
+  eq(out2.issues.length, 1);
+  eq(out2.issues[0].code, M.IssueCode.SCAN_LIMIT);
+  ok(out2.issues[0].message.includes('目录层级过深'));
+  ok(!out2.cache.has(cur), '超深目录不写入缓存');
+  eq(out2.cache.size, 41, 'root 与 d1..d40 共 41 个目录缓存');
+  ok(!out2.upserts.some((r) => r.path === cur + '/leaf.txt'), '超深目录下的文件不收录');
+});
+
+test('FileSystemScanner：异常条数上限（40 条）与汇总条目', async () => {
+  const fake = new FakeFs();
+  for (let i = 0; i < 45; i++) {
+    const p = fake.addFile('/root', 'f' + String(i).padStart(2, '0'), 1, 100);
+    fake.lstatFail.set(p, FF_ENOTPERM());
+  }
+  const out = await ffScan(fake);
+  eq(out.upserts.length, 0);
+  eq(out.issues.length, 41, '40 条上限 + 1 条汇总');
+  eq(out.issues[0].code, M.IssueCode.PERMISSION_DENIED);
+  eq(out.issues[40].code, M.IssueCode.SCAN_LIMIT);
+  ok(out.issues[40].message.includes('另有 5 个目录或条目因异常被跳过'));
+});
+
+test('FileSystemScanner：性能（60 目录 × 30 文件全量扫描与无变化增量扫描）', async () => {
+  const fake = new FakeFs();
+  fake.setMtime('/root', 500);
+  for (let d = 0; d < 60; d++) {
+    const dir = '/root/dir' + d;
+    fake.addDir(dir, 600 + d);
+    for (let f = 0; f < 30; f++) fake.addFile(dir, 'file' + f + '.txt', f + 1, 700 + f);
+  }
+  let t0 = Date.now();
+  const full = await ffScan(fake);
+  const msFull = Date.now() - t0;
+  eq(full.upserts.length, 60 + 1800);
+  eq(full.cache.size, 61);
+  eq(full.issues.length, 0);
+  fake.listCalls.length = 0;
+  t0 = Date.now();
+  const inc = await ffScan(fake, { full: false, cache: full.cache });
+  const msInc = Date.now() - t0;
+  eq(inc.upserts.length, 0);
+  eq(inc.removedPaths.length, 0);
+  eq(fake.listCalls.length, 0, '无变化增量不列举任何目录');
+  eq(inc.dirsSkipped, 61);
+  ok(msFull < 3000, '全量耗时 ' + msFull + ' ms 超阈值');
+  ok(msInc < 1000, '无变化增量耗时 ' + msInc + ' ms 超阈值');
+  console.log(`    · FileSystemScanner：1,860 条全量 ${msFull} ms，无变化增量 ${msInc} ms（0 次 listFile）`);
 });
 
 // ---------- 输出 ----------
