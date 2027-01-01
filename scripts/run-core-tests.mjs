@@ -86,6 +86,7 @@ const FE = core('FileErrors.js');
 const LIM = core('Limits.js');
 const NTC = core('Notices.js');
 const SP = core('ScanPolicy.js');
+const CP = core('ClockPolicy.js');
 const NOTICE = require(path.join(OUT_COMMON_DIR, 'Notice.js'));
 
 let passed = 0;
@@ -5105,6 +5106,200 @@ test('Models.cloneIssue：逐字段深拷贝，修改副本不影响原对象', 
   ok(cloned.length === 5000 && cloned[0] !== orig);
   ok(ms < 200, '5,000 条克隆耗时 ' + ms + ' ms 超阈值');
   console.log(`    · Models.cloneIssue：5,000 条克隆 ${ms} ms`);
+});
+
+// ---------- 界面时钟刷新策略（core/ClockPolicy，P2-5） ----------
+// 独立参考模型：穷举分钟 / 小时 / 天候选边界与下一个本地零点，以 Formatters 的真实输出是否变化作为判据。
+// 仅在时间戳距今 < 30 天（相对时间仍按 分钟/小时/天 描述）时与策略返回值精确对照。
+const clockOracle = (ts, now) => {
+  const base = F.formatRelativeTime(ts, now);
+  const cands = [];
+  for (let k = 1; k <= 60; k++) {
+    const t = ts + k * 60000;
+    if (t > now) cands.push(t);
+  }
+  for (let k = 1; k <= 24; k++) {
+    const t = ts + k * 3600000;
+    if (t > now) cands.push(t);
+  }
+  for (let k = 1; k <= 30; k++) {
+    const t = ts + k * 86400000;
+    if (t > now) cands.push(t);
+  }
+  const mid = CP.nextLocalMidnightMs(now);
+  if (mid > now) cands.push(mid);
+  cands.sort((a, b) => a - b);
+  for (const t of cands) {
+    if (F.formatRelativeTime(ts, t) !== base) return t;
+  }
+  return 0;
+};
+
+test('ClockPolicy：常量与本地日期起点 / 次日零点（含月末、年末、闰年与非法输入）', () => {
+  eq(CP.MAX_CLOCK_DELAY_MS, 60000);
+  eq(CP.MIN_CLOCK_DELAY_MS, 250);
+  const noon = new Date(2027, 0, 15, 12, 34, 56, 789).getTime();
+  const dayStart = new Date(2027, 0, 15, 0, 0, 0, 0).getTime();
+  eq(CP.startOfLocalDay(noon), dayStart);
+  eq(CP.startOfLocalDay(dayStart), dayStart, '零点本身不变');
+  const midnight = new Date(2027, 0, 16, 0, 0, 0, 0).getTime();
+  eq(CP.nextLocalMidnightMs(noon), midnight);
+  eq(CP.nextLocalMidnightMs(new Date(2027, 0, 15, 23, 59, 59, 999).getTime()), midnight);
+  eq(CP.nextLocalMidnightMs(new Date(2026, 11, 31, 23, 0, 0).getTime()), new Date(2027, 0, 1, 0, 0, 0).getTime(), '跨年');
+  eq(CP.nextLocalMidnightMs(new Date(2028, 1, 28, 8, 0, 0).getTime()), new Date(2028, 1, 29, 0, 0, 0).getTime(), '闰年 2 月 29 日');
+  eq(CP.nextLocalMidnightMs(new Date(2027, 1, 28, 8, 0, 0).getTime()), new Date(2027, 2, 1, 0, 0, 0).getTime(), '平年 2 月 28 日 → 3 月 1 日');
+  for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+    eq(CP.startOfLocalDay(bad), 0, '非法 startOfLocalDay: ' + String(bad));
+    eq(CP.nextLocalMidnightMs(bad), 0, '非法 nextLocalMidnightMs: ' + String(bad));
+  }
+});
+
+test('ClockPolicy.relativeChangeAtMs：各时间区间边界（未来 / 刚刚 / 分钟 / 小时 / 天 / 超 30 天 / 非法）', () => {
+  const ts = new Date(2027, 0, 15, 12, 0, 0, 0).getTime();
+  eq(CP.relativeChangeAtMs(ts, ts - 5000), ts + 60000, '未来时间戳按「刚刚」处理，变化于 ts + 1 分钟');
+  eq(CP.relativeChangeAtMs(ts, ts), ts + 60000, '「刚刚」→「1 分钟前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 59999), ts + 60000);
+  eq(CP.relativeChangeAtMs(ts, ts + 60000), ts + 120000, '「1 分钟前」→「2 分钟前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 60000 + 1), ts + 120000);
+  eq(CP.relativeChangeAtMs(ts, ts + 59 * 60000 + 59999), ts + 60 * 60000, '「59 分钟前」→「1 小时前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 60 * 60000), ts + 2 * 3600000, '「1 小时前」→「2 小时前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 23 * 3600000 + 1), ts + 24 * 3600000, '「23 小时前」→「1 天前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 24 * 3600000), ts + 2 * 86400000, '「1 天前」→「2 天前」');
+  eq(CP.relativeChangeAtMs(ts, ts + 29 * 86400000 + 12345), ts + 30 * 86400000, '「29 天前」→ 日期文案');
+  // 超过 30 天：下一个本地零点
+  const old = ts + 30 * 86400000 + 1;
+  eq(CP.relativeChangeAtMs(ts, old), CP.nextLocalMidnightMs(old));
+  const veryOld = new Date(2026, 4, 1, 10, 0, 0).getTime();
+  const now = new Date(2027, 0, 15, 8, 30, 0).getTime();
+  eq(CP.relativeChangeAtMs(veryOld, now), CP.nextLocalMidnightMs(now));
+  // 非法 ts / now
+  for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+    eq(CP.relativeChangeAtMs(bad, now), 0, '非法 ts: ' + String(bad));
+    eq(CP.relativeChangeAtMs(ts, bad), 0, '非法 now: ' + String(bad));
+  }
+});
+
+test('ClockPolicy：日期锚点与真实 now 的 formatListTime 等价；相对时间边界前 1 ms 不变、边界时刻必变', () => {
+  let seed = 424242;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let i = 0; i < 400; i++) {
+    const now = new Date(2026, 0, 1).getTime() + Math.floor(rnd() * 400 * 86400000);
+    const ts = now - Math.floor(rnd() * 90 * 86400000) + Math.floor(rnd() * 2 * 86400000);
+    eq(F.formatListTime(ts, CP.startOfLocalDay(now)), F.formatListTime(ts, now),
+      '日期锚点结果一致（now=' + now + ' ts=' + ts + '）');
+  }
+  const base = new Date(2027, 0, 15, 12, 0, 0, 0).getTime();
+  const cases = [
+    [base, base - 5000],
+    [base, base + 1000],
+    [base, base + 30000],
+    [base, base + 61000],
+    [base, base + 3 * 60000 + 17000],
+    [base, base + 3600000 + 1],
+    [base, base + 5 * 3600000 + 1],
+    [base, base + 86400000 + 1],
+    [base, base + 10 * 86400000 + 1]
+  ];
+  for (const [ts, now] of cases) {
+    const next = CP.relativeChangeAtMs(ts, now);
+    const beforeText = F.formatRelativeTime(ts, now);
+    ok(next > now, '变化时刻必须晚于当前 now=' + now);
+    eq(F.formatRelativeTime(ts, next - 1), beforeText, '边界前 1 ms 文案保持不变');
+    ok(F.formatRelativeTime(ts, next) !== beforeText, '边界时刻文案必然变化（原：' + beforeText + '）');
+  }
+  // 跨 30 天阈值：「N 天前」→ 日期文案
+  const at30 = base + 30 * 86400000;
+  ok(F.formatRelativeTime(base, at30 - 1).endsWith('天前'));
+  ok(!F.formatRelativeTime(base, at30).endsWith('天前'));
+});
+
+test('ClockPolicy.nextClockDelayMs：取最早边界、+1 毫秒对齐、夹紧上下限、跨天零点与非法输入', () => {
+  const now = new Date(2027, 0, 15, 12, 0, 30, 0).getTime();
+  eq(CP.nextClockDelayMs(now, []), CP.MAX_CLOCK_DELAY_MS, '无时间戳：被 60 秒上限截断');
+  eq(CP.nextClockDelayMs(0, []), CP.MAX_CLOCK_DELAY_MS, 'now 非法：直接返回上限');
+  eq(CP.nextClockDelayMs(NaN, [now]), CP.MAX_CLOCK_DELAY_MS);
+  eq(CP.nextClockDelayMs(now, [now - 1000]), 59001, '刚刚：边界 now + 59 秒 → +1');
+  eq(CP.nextClockDelayMs(now, [now]), 60000, '边界恰为 60 秒后：+1 被上限截断');
+  eq(CP.nextClockDelayMs(now, [now - 30000]), 30001);
+  eq(CP.nextClockDelayMs(now, [now + 30000]), 60000, '未来时间戳：变化时刻超过上限 → 截断');
+  eq(CP.nextClockDelayMs(now, [now - 61000]), 59001, '分钟桶：下一个整分钟边界');
+  eq(CP.nextClockDelayMs(now, [now - 119999]), CP.MIN_CLOCK_DELAY_MS, '边界只剩 1 ms → +1 后低于下限 → 夹到 250');
+  eq(CP.nextClockDelayMs(now, [now - 65000, now - 3600000, now - 50000]), 10001,
+    '多个时间戳取最早（10 秒后的「刚刚」边界优先于 55 秒后与 1 小时后）');
+  // 非法 / 0 时间戳被忽略（永不变化）
+  eq(CP.nextClockDelayMs(now, [0, -5, NaN, Infinity]), CP.MAX_CLOCK_DELAY_MS);
+  // 跨天：23:59:30 时次日零点在 30 秒后，即使某个时间戳的变化更晚也以零点为准
+  const late = new Date(2027, 0, 15, 23, 59, 30, 0).getTime();
+  eq(CP.nextClockDelayMs(late, [late]), 30001, '最近变化 60 秒后，但零点更早');
+  const late2 = new Date(2027, 0, 15, 23, 58, 30, 0).getTime();
+  eq(CP.nextClockDelayMs(late2, [late2 - 15000]), 45001, '零点前 90 秒：时间戳 45 秒后的分钟边界早于零点，优先取它');
+  eq(CP.nextClockDelayMs(late2, [late2]), 60000, '零点前 90 秒：时间戳变化恰在 60 秒后 → +1 被上限截断');
+  // 不改入参
+  const arr = [now - 10000, now - 30000];
+  const before = JSON.stringify(arr);
+  CP.nextClockDelayMs(now, arr);
+  eq(JSON.stringify(arr), before, '不修改 timestamps');
+});
+
+test('ClockPolicy：3,000 组随机输入对照独立参考模型', () => {
+  let seed = 20270102;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const clamp = (v, lo, hi) => (v < lo ? lo : (v > hi ? hi : v));
+  for (let i = 0; i < 3000; i++) {
+    const now = new Date(2026, 5, 1).getTime() + Math.floor(rnd() * 300 * 86400000) + Math.floor(rnd() * 86400) * 1000;
+    // 时间戳限定在距今 < 29 天（或未来 2 天内），保证参考模型与策略语义完全一致
+    const n = 1 + Math.floor(rnd() * 4);
+    const arr = [];
+    for (let k = 0; k < n; k++) {
+      const past = Math.floor(rnd() * 29 * 86400000);
+      const future = rnd() < 0.2 ? Math.floor(rnd() * 2 * 86400000) : 0;
+      arr.push(now - past + future);
+    }
+    const snap = arr.slice();
+    // 逐时间戳精确对照穷举参考模型
+    for (const ts of arr) {
+      const expected = clockOracle(ts, now);
+      ok(expected > now, '参考模型必须找到变化时刻');
+      eq(CP.relativeChangeAtMs(ts, now), expected, 'relativeChangeAtMs 对照失败（ts=' + ts + ' now=' + now + '）');
+    }
+    // 排程延迟对照
+    let earliest = CP.nextLocalMidnightMs(now);
+    for (const ts of arr) {
+      const at = clockOracle(ts, now);
+      if (at > 0 && at < earliest) earliest = at;
+    }
+    const expectedDelay = clamp(earliest - now + 1, CP.MIN_CLOCK_DELAY_MS, CP.MAX_CLOCK_DELAY_MS);
+    eq(CP.nextClockDelayMs(now, arr), expectedDelay, 'nextClockDelayMs 对照失败（now=' + now + '）');
+    const d = CP.nextClockDelayMs(now, arr);
+    ok(Number.isInteger(d) && d >= CP.MIN_CLOCK_DELAY_MS && d <= CP.MAX_CLOCK_DELAY_MS, '延迟为上下限内的整数');
+    eq(JSON.stringify(arr), JSON.stringify(snap), '不改入参');
+  }
+});
+
+test('ClockPolicy：性能（50,000 次相对变化计算 + 2,000×500 个时间戳排程）', () => {
+  const base = new Date(2027, 0, 15, 12, 0, 0, 0).getTime();
+  let acc = 0;
+  let t0 = Date.now();
+  for (let i = 0; i < 50000; i++) {
+    acc += CP.relativeChangeAtMs(base - (i % 40) * 86400000 - (i % 977) * 1000, base);
+  }
+  const ms1 = Date.now() - t0;
+  const stamps = [];
+  for (let k = 0; k < 500; k++) stamps.push(base - k * 61 * 1000);
+  t0 = Date.now();
+  let delaySum = 0;
+  for (let i = 0; i < 2000; i++) delaySum += CP.nextClockDelayMs(base + (i % 50) * 1000, stamps);
+  const ms2 = Date.now() - t0;
+  ok(acc > 0 && delaySum > 0);
+  ok(ms1 < 500, '50,000 次相对变化耗时 ' + ms1 + ' ms 超阈值');
+  ok(ms2 < 500, '2,000×500 排程耗时 ' + ms2 + ' ms 超阈值');
+  console.log(`    · ClockPolicy：50,000 次相对变化 ${ms1} ms，2,000×500 时间戳排程 ${ms2} ms`);
 });
 
 // ---------- 输出 ----------

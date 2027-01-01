@@ -75,7 +75,6 @@ const SYNTAX_TIPS: SyntaxTip[] = [
 export struct DetailPanel {
   @Link record: FileRecord | null;
   @Prop rootName: string = '';
-  @Prop nowMs: number = 0;
   onOpen: (rec: FileRecord) => void = () => {
   };
   onReveal: (rec: FileRecord) => void = () => {

@@ -30,6 +30,7 @@ import {
 } from '../core/KeyRouting';
 import { describeScanStatus } from '../core/ScanControl';
 import { buildDiagnostics, DiagnosticsInput } from '../core/Diagnostics';
+import { nextClockDelayMs, startOfLocalDay } from '../core/ClockPolicy';
 import { APP_VERSION_FALLBACK } from '../common/AppInfo';
 import { Notice, NoticeAction, NoticeTone } from '../common/Notice';
 import { deriveNotices, NoticeInput } from '../core/Notices';
@@ -67,7 +68,6 @@ import { SettingsPanel } from '../components/SettingsPanel';
 import { RenameDialog } from '../components/RenameDialog';
 
 const SEARCH_DEBOUNCE_MS: number = 110;
-const CLOCK_TICK_MS: number = 30000;
 /** 索引条目数不超过该值时同步检索（结果当帧生效）；超过后走协作式异步检索，分片让出 UI 线程 */
 const SYNC_SEARCH_MAX_RECORDS: number = 4000;
 const SIDEBAR_WIDTH: number = 240;
@@ -118,7 +118,10 @@ struct Index {
   @State progress: ScanProgress | null = null;
   /** 用户已点击「停止」更新索引，等待扫描循环在检查点响应 */
   @State scanCancelRequested: boolean = false;
+  /** 相对时间基准（侧栏最近更新、设置抽屉位置与异常时间），按需在文案可能变化的边界附近刷新 */
   @State nowMs: number = Date.now();
+  /** 结果行时间基准：当天本地零点，只在跨天时变化一次，避免分钟级时钟触发 300 行结果重复计算 */
+  @State dayAnchorMs: number = startOfLocalDay(Date.now());
   @State ready: boolean = false;
 
   // 界面状态
@@ -142,6 +145,7 @@ struct Index {
   private abilityContext: common.UIAbilityContext | null = null;
   private debounceTimer: number = -1;
   private clockTimer: number = -1;
+  private clockStopped: boolean = false;
 
   // ------------------------------------------------------------------
   // 生命周期
@@ -172,6 +176,7 @@ struct Index {
       };
       host.onOpenSettings = (): void => {
         this.settingsOpen = true;
+        this.scheduleClock();
       };
       host.onActiveRoot = (rootId: string): void => {
         this.activeRootId = rootId;
@@ -192,9 +197,8 @@ struct Index {
       this.ready = true;
       return;
     }
-    this.clockTimer = setInterval(() => {
-      this.nowMs = Date.now();
-    }, CLOCK_TICK_MS);
+    this.applyClock(Date.now());
+    this.scheduleClock();
     this.initialize();
   }
 
@@ -204,9 +208,10 @@ struct Index {
       this.debounceTimer = -1;
     }
     if (this.clockTimer >= 0) {
-      clearInterval(this.clockTimer);
+      clearTimeout(this.clockTimer);
       this.clockTimer = -1;
     }
+    this.clockStopped = true;
     const svc: IndexService | null = this.service;
     if (svc !== null) {
       // 页面销毁前把仍在去抖等待中的修改立即写入磁盘
@@ -277,6 +282,55 @@ struct Index {
       this.activeRootId = '';
     }
     this.refreshNotices();
+    this.scheduleClock();
+  }
+
+  private applyClock(now: number): void {
+    this.nowMs = now;
+    const day: number = startOfLocalDay(now);
+    if (day > 0 && day !== this.dayAnchorMs) {
+      this.dayAnchorMs = day;
+    }
+  }
+
+  /** 当前确实以相对时间展示的时间戳：侧栏「最近更新」、设置抽屉打开时各位置的上次扫描 / 完整校验与异常时间 */
+  private collectClockTimestamps(): number[] {
+    const list: number[] = [];
+    for (let i = 0; i < this.roots.length; i++) {
+      const root: IndexRoot = this.roots[i];
+      if (root.lastScanAt > 0) {
+        list.push(root.lastScanAt);
+      }
+      if (this.settingsOpen && root.lastFullScanAt > 0) {
+        list.push(root.lastFullScanAt);
+      }
+    }
+    if (this.settingsOpen) {
+      for (let i = 0; i < this.issues.length; i++) {
+        list.push(this.issues[i].time);
+      }
+    }
+    return list;
+  }
+
+  /** 按「下一次文案可能变化的时刻」安排下一次时钟刷新（最长 60 秒，跨天零点必醒） */
+  private scheduleClock(): void {
+    if (this.clockStopped) {
+      return;
+    }
+    if (this.clockTimer >= 0) {
+      clearTimeout(this.clockTimer);
+      this.clockTimer = -1;
+    }
+    const delay: number = nextClockDelayMs(Date.now(), this.collectClockTimestamps());
+    this.clockTimer = setTimeout(() => {
+      this.clockTimer = -1;
+      if (this.clockStopped) {
+        return;
+      }
+      this.applyClock(Date.now());
+      this.scheduleClock();
+    }, delay);
   }
 
   /** 重新派生顶部横幅（纯函数 deriveNotices，状态变化时调用一次，避免在 build 中重复计算） */
@@ -339,7 +393,7 @@ struct Index {
       return;
     }
     const now: number = Date.now();
-    this.nowMs = now;
+    this.applyClock(now);
     const parsed: ParsedQuery = parseQuery(this.query, now);
     const filters: SearchFilters = new SearchFilters();
     filters.rootId = this.activeRootId;
@@ -715,6 +769,7 @@ struct Index {
     }
     if (action === KeyAction.CLOSE_SETTINGS) {
       this.settingsOpen = false;
+      this.scheduleClock();
       this.focusSearch();
       return true;
     }
@@ -864,6 +919,7 @@ struct Index {
   private openSettings(): void {
     this.refreshFromService();
     this.settingsOpen = true;
+    this.scheduleClock();
   }
 
   private changeAppearance(mode: number): void {
@@ -1123,7 +1179,7 @@ struct Index {
                 selectedPath: this.selectedPath,
                 sortBy: this.sortBy,
                 sortDesc: this.sortDesc,
-                nowMs: this.nowMs,
+                dayAnchorMs: this.dayAnchorMs,
                 total: this.total,
                 onSelect: (rec: FileRecord) => {
                   this.setSelection(rec);
@@ -1189,7 +1245,6 @@ struct Index {
         DetailPanel({
           record: $selected,
           rootName: this.selectedRootName,
-          nowMs: this.nowMs,
           onOpen: (rec: FileRecord) => {
             this.openRecord(rec);
           },
@@ -1240,6 +1295,7 @@ struct Index {
           },
           onClose: () => {
             this.settingsOpen = false;
+            this.scheduleClock();
             this.focusSearch();
           },
           onAddRoot: () => {

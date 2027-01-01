@@ -37,7 +37,8 @@ const DOUBLE_CLICK_MS: number = 400;
 export struct ResultRow {
   @Require @Prop hit: SearchHit;
   @Prop selected: boolean = false;
-  @Prop nowMs: number = 0;
+  /** 结果行时间基准（当天本地零点），只用于判断「今天 / 昨天 / 同年」 */
+  @Prop dayAnchorMs: number = 0;
   onSelect: (rec: FileRecord) => void = () => {
   };
   onOpen: (rec: FileRecord) => void = () => {
@@ -204,7 +205,7 @@ export struct ResultRow {
         .layoutWeight(1)
         .margin({ right: 8 })
 
-        Text(formatListTime(this.hit.record.mtime, this.nowMs))
+        Text(formatListTime(this.hit.record.mtime, this.dayAnchorMs))
           .fontSize(12.5)
           .fontColor(this.selected ? C_TEXT_2 : C_TEXT_META)
           .width(96)

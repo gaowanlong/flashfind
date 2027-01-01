@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### 改进（性能 / 界面时钟按边界刷新，结果行不再随 30 秒时钟重算，P2-5）
+
+- **新增 `core/ClockPolicy.ets`**（纯逻辑，可单测）：`MAX_CLOCK_DELAY_MS = 60000`、`MIN_CLOCK_DELAY_MS = 250`；`startOfLocalDay(nowMs)`（本地日期锚点，非法输入返回 0）、`nextLocalMidnightMs(nowMs)`、`relativeChangeAtMs(ts, nowMs)`（相对时间文案下一次可能变化的时刻：未来 / 刚刚 → `ts + 1 分钟`；分钟 / 小时 / 天桶的下一整单位边界；超过 30 天 → 下一个本地零点；`ts` 非法 → 0）、`nextClockDelayMs(nowMs, timestamps)`（取所有时间戳变化时刻与次日零点的最早者，`+1 ms` 对齐边界后夹在 `[250, 60000]`，`nowMs` 非法返回上限，不修改入参）
+- **页面时钟两档拆分**：`Index.ets` 删除固定 30 秒 `setInterval`，改为 `scheduleClock()` 单次 `setTimeout` 链式排程；新增 `@State dayAnchorMs`（当天本地零点）只传给 `ResultList → ResultRow`（prop 更名 `dayAnchorMs`，仅用于 `formatListTime` 的今天 / 昨天 / 同年判定，跨天才变化），`@State nowMs` 只传给真正显示相对时间的 `Sidebar` 与 `SettingsPanel`；待追踪时间戳只包含可见项（侧栏各位置最近扫描时间，设置抽屉打开时加入完整校验时间与异常时间）；根目录 / 异常 / 设置抽屉状态变化时重新排程，页面销毁置 `clockStopped` 并清理定时器（销毁后的保存回调不会重新挂起定时器）
+- **移除未使用的 `DetailPanel.nowMs`**（该组件从未读取）
+- 测试：`scripts/run-core-tests.mjs` 新增 6 个用例（用例总数 187 → 193）：常量与本地日期边界（跨月 / 跨年 / 闰年 / 非法输入）、`relativeChangeAtMs` 全部区间边界、日期锚点与真实 `now` 的 `formatListTime` 400 组随机等价 / 边界前 1 ms 不变且边界时刻必变 / 30 天阈值、`nextClockDelayMs` 取最早 / +1 对齐 / 上下限夹紧 / 跨天零点 / 不改入参、3,000 组随机对照穷举候选边界的独立参考模型、50,000 次相对变化与 2,000×500 个时间戳排程性能（实测各约 5 ms，阈值 500 ms）
+- API 26 release 构建通过
+
 ### 改进（可维护性 / 快照版本迁移链与内部对象副本安全，P2-3 + P2-4）
 
 - **快照版本迁移链（P2-3）**：`core/SnapshotSchema.ets` 新增 `SnapshotMigration(fromVersion, apply)`、`SNAPSHOT_MIGRATIONS`（当前 v1 为首版、迁移表为空）与 `migrateSnapshot(raw, targetVersion, steps?)`——版本等于目标直接通过；低于目标按 `fromVersion` 逐级迁移，每步校验输出为对象且 `version === fromVersion + 1`，缺失步骤 / 步骤抛错 / 结果无效 / 版本不符各有明确失败消息；版本缺失、非正整数或高于目标仍返回「索引缓存版本不兼容」（与既有损坏判定兼容）；`SnapshotDecodeResult.migratedFrom` 与 `LoadResult.migratedFrom` 携带来源版本

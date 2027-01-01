@@ -23,7 +23,8 @@ export struct ResultList {
   @Prop @Watch('onSelectedChanged') selectedPath: string = '';
   @Prop sortBy: SortBy = SortBy.RELEVANCE;
   @Prop sortDesc: boolean = true;
-  @Prop nowMs: number = 0;
+  /** 结果行时间基准（当天本地零点）：只有跨天才会变化，避免分钟级时钟重算全部可见行 */
+  @Prop dayAnchorMs: number = 0;
   @Prop total: number = 0;
   onSelect: (rec: FileRecord) => void = () => {
   };
@@ -140,7 +141,7 @@ export struct ResultList {
             ResultRow({
               hit: hit,
               selected: this.selectedPath === hit.record.path,
-              nowMs: this.nowMs,
+              dayAnchorMs: this.dayAnchorMs,
               onSelect: this.onSelect,
               onOpen: this.onOpen,
               onReveal: this.onReveal,
