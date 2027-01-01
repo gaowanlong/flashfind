@@ -105,6 +105,7 @@ FlashFind/
             │   ├── ScanControl.ets     # 扫描取消令牌与提示：请求/检查点/生效状态机、按阶段裁决、批量停止汇总文案、规模提示阈值
             │   ├── Limits.ets          # 统一可调阈值：检索默认上限、异常存储/单次扫描上限、扫描深度与条目上限、批大小、日志保留期
             │   ├── FileErrors.ets      # 文件系统错误码映射与文案：权限/不存在判定、IssueCode 分类、重命名/扫描/文件操作提示、异常标签与级别
+            │   ├── Notices.ets         # 顶部横幅派生纯函数：由根目录/异常/保存状态/附加通知/已关闭 id 生成 Notice 列表，按固定顺序分组与去重
             │   ├── Highlights.ets      # 高亮区间定位、合并与分段
             │   ├── Formatters.ets      # 大小、数量、时间、友好路径（~）、扫描耗时、徽标文字
             │   └── SearchIndex.ets     # 内存倒排索引：三元组、过滤、评分、排序、增量变更与压缩
@@ -114,6 +115,7 @@ FlashFind/
             │   ├── Persistence.ets        # 索引快照原子写入（TaskPool 分块写入 + 同步回退）、损坏隔离（解码校验委托 core/SnapshotSchema）
             │   ├── SnapshotWriter.ets     # @Concurrent 写入任务：UTF-8 编码 → 1 MiB 分块写 → fsync → 大小校验 → rename
             │   ├── IndexService.ets       # 应用层编排：根目录、排除、扫描与修改互斥（OperationGate）、异常、搜索入口、去抖后台保存
+            │   ├── IndexController.ets    # 页面操作控制器：扫描编排（refreshAll/runScan/stopScan/启动增量刷新）、根目录/排除/异常流程，经 IndexHost 回调页面
             │   ├── FileActions.ets        # 打开（MIME 映射 + 重试 + 回退定位）/ 文件管理器定位 / 剪贴板复制（文件 URI、文本）
             │   └── AppearanceService.ets   # 外观偏好持久化与系统 ColorMode 切换（跟随系统/浅色/深色）
             ├── components/
@@ -125,9 +127,17 @@ FlashFind/
             │   ├── FileDataSource.ets  # IDataSource 实现（整批替换触发 onDataReloaded）
             │   ├── DetailPanel.ets     # 右侧详情：元信息、打开/定位/复制、快捷键与语法提示
             │   ├── EmptyState.ets      # 无根目录 / 首次扫描中 / 索引为空 / 无结果 四种引导态
-            │   └── SettingsPanel.ets   # 索引设置抽屉：根目录管理、排除规则、异常、进度、外观切换、统计、关于（版本/作者/版权/MIT 协议）
+            │   ├── RenameDialog.ets    # 重命名弹窗：输入值、实时校验、提交中状态与复制回退进度/取消由组件自身持有
+            │   ├── settings/           # 索引设置抽屉分区子组件
+            │   │   ├── SectionHeader.ets    # 分区标题 + 说明
+            │   │   ├── RootsSection.ets     # 索引位置卡片：状态、统计、最近耗时、重新授权/重建/移除（二次确认）
+            │   │   ├── ExcludeSection.ets   # 排除规则输入、标签列表与移除确认
+            │   │   ├── IssuesSection.ets    # 保存失败横幅、异常条目与全部清除
+            │   │   ├── AppearanceSection.ets# 跟随系统 / 浅色 / 深色
+            │   │   └── AboutSection.ets     # 版本号（读包信息）、作者、版权、MIT 协议展开/收起
+            │   └── SettingsPanel.ets   # 索引设置抽屉外壳：遮罩、标题、滚动容器、扫描进度与索引统计，组合上述分区子组件
             └── pages/
-                └── Index.ets           # 主页面：状态中心、搜索调度、快捷键分发、扫描流程与横幅生成
+                └── Index.ets           # 主页面：页面状态与搜索调度、文件动作、快捷键分发、空状态；扫描/根目录流程委托 IndexController，横幅读取 derived notices，弹窗委托 RenameDialog
 ```
 
 ### 分层关系
@@ -136,27 +146,31 @@ FlashFind/
 ┌──────────────────────────── ArkUI 层 ────────────────────────────┐
 │ pages/Index.ets  ──►  components/*（Sidebar / SearchHeader /      │
 │                         ResultList / DetailPanel / SettingsPanel  │
+│                         + settings/* / RenameDialog /            │
 │                         NoticeBanner / EmptyState）              │
+│        │ 转发操作 / 状态回调                                       │
+│        └──► services/IndexController ──► IndexService             │
 └───────────────▲──────────────────────────────┬──────────────────┘
                 │ 状态与回调                    │ 调用
 ┌───────────────┴──────────── services 层 ──────▼──────────────────┐
 │ IndexService  ──►  FileSystemScanner / Persistence                │
-│      │                │  PermissionService                        │
-│      │                └► CoreFileKit（fs / picker / fileShare）    │
-│      └──────────►  FileActions（Want / openLink / pasteboard）     │
+│      │  ▲             │  PermissionService                        │
+│      │  └─ IndexController（扫描编排、根目录/排除流程）           │
+│      │                └► CoreFileKit（fs / picker / fileShare）   │
+│      └──────────►  FileActions（Want / openLink / pasteboard）    │
 └───────────────▲──────────────────────────────────────────────────┘
                 │ 纯函数 / 内存数据结构
 ┌───────────────┴──────────────── core 层 ─────────────────────────┐
 │ SearchIndex · QueryParser · ExcludeRules · FileClassifier ·       │
 │ SnapshotSchema · ChunkWrite · SaveScheduler · RenameJournal ·     │
 │ TopK · PostingOps · ScanBudget · KeyRouting · OperationGate ·     │
-│ ScanControl · Limits · FileErrors · Highlights · Formatters ·     │
-│ Models · SearchIndex                                              │
+│ ScanControl · Limits · FileErrors · Notices · Highlights ·        │
+│ Formatters · Models                                               │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 `core/` 不导入任何系统 Kit，因此 `scripts/run-core-tests.mjs` 可以直接用 DevEco 自带的 TypeScript
-把 `.ets` 转成 CommonJS 在 Node 中运行（145 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。
+把 `.ets` 转成 CommonJS 在 Node 中运行（159 个用例，支持异步用例，覆盖分类、排除、语法、空格多关键词 AND、过滤、排序、高亮、格式化、重命名规则、快照校验与修复、分块写入与短写处理、保存调度状态机、重命名回退日志与恢复判定（含崩溃点模拟与随机崩溃压测）、有界 Top-K 堆（与全量稳定排序逐项对照）、倒排求交性质测试、扫描收录预算、多词倒排求交与全量扫描一致性、Top-K 截断正确性、墓碑剔除、协作式检索（取消语义 / 让出期间并发增删 / compact 延迟）、协作式重建（分批 / 放弃 / 互斥）、批量应用与 `applyDelta` 等价性、键盘事件路由（模态守卫全组合矩阵 / 搜索框文本选区分流 / 全笛卡尔积 + 5000 组随机不变量 / 纯函数无副作用）、操作互斥闸门（3×3 互斥矩阵 / 释放归属 / 批量扫描整段持锁 / 过期令牌 / 50,000 步随机状态机对照参考模型 / 压力无泄漏）、扫描取消与规模提示（令牌幂等与检查点语义 / 状态×阶段全矩阵 / 批量停止文案全分支 / 20,000 步随机走查对照参考模型 / 50,000 令牌稳定性 / 耗时格式化边界）、错误码映射与统一阈值（错误码常量与权限码集合 / 畸形错误对象取值 / 权限与不存在判定边界 / IssueCode 映射与一致性 / 重命名与扫描文案全分支 / 异常标签与警告级别全枚举 / 纯函数无状态 / 20,000 组随机错误对象对照参考模型 / Limits 默认上限回落）、顶部横幅派生与扫描状态文案（NoticeInput 全类别组合与顺序 / 权限与持久化去重 / 不可访问错误汇总 / 全局异常上限 / dismissedIds 过滤 / 20,000 组随机输入对照参考模型 / 50,000 条异常派生性能 / `describeScanStatus` 取消优先、各阶段、空根名、5 万阈值边界与 100,000 次调用性能），以及 60k / 200k 记录查询、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌、300k 轮错误码判定+映射+文案等性能用例）。编译输出按 `core/` 与 `common/` 保持相对目录结构，使 `core/Notices.ets` 可以复用 `common/Notice.ets` 的模型。
 
 ---
 
@@ -174,9 +188,10 @@ FlashFind/
 | `core/ScanBudget.ets` | `ScanBudget(limit)`：`tryAccept(count)` / `remaining()` / `reachedLimit()`，字段 `accepted / capped / limit`（默认上限常量 `MAX_SCAN_RECORDS` 统一在 `core/Limits.ets` 定义） | 超出上限返回 false 并置 `capped`（粘性）；扫描器达到上限时登记 `SCAN_LIMIT` 异常并停止收录其余条目 |
 | `core/KeyRouting.ets` | `KeyToken / KeySource / KeyAction`、`KeyInput(token, ctrl, shift, isDown, source)`、`KeyContext(renameOpen, settingsOpen, hasQuery, hasSelection, hasHits, hasTextSelection)`、`routeKey(input, ctx)`、`shouldConsume(action)` | 纯函数无副作用。裁决顺序：非按下事件不处理 → 重命名弹窗仅 `Esc` 关闭、其余 `PASS_THROUGH` → 设置抽屉仅 `Esc` 关闭、其余 `SWALLOW` → 搜索框来源且存在文本选区时 `Ctrl+C / Ctrl+Shift+C` 透传复制文本 → 主界面快捷键（`Ctrl+K`、`F5`、`Esc` 清空搜索→取消选中、`F2`、上下方向键、`Enter / Ctrl+Enter`、`Ctrl+C / Ctrl+Shift+C`）；搜索框无文本选区时 `Ctrl+C` 仍复制选中文件，保证键盘主流程 |
 | `core/OperationGate.ets` | `GateKind(FREE / SCAN_BATCH / ROOT_SCAN / MUTATE)`、`GateLease(token, kind, acquiredAt)`、`OperationGate`：`tryAcquire(kind, now?)` / `release(token)` / `isBusy()` / `activeKind()` / `activeToken()` / `activeSince()` / `isScanning()` / `holds(token)` / `isBatch(token)` / `permitsScan(token)` 与计数；`gateKindLabel` / `gateBusyMessage` / `isAcquirableKind` | 单写者租约：任意时刻至多一个持有者，令牌严格递增永不复用；获取失败不改变任何持有状态且累加拒绝计数；只有当前持有者的令牌能释放（过期 / 重复 / 伪造令牌无效）；`FREE` 不是可获取类别；批次令牌 `SCAN_BATCH` 是唯一允许 `permitsScan` 的类别（批次内单根扫描不再单独取锁）；拒绝时返回统一 busy 提示（扫描类「正在更新索引，请稍候再试」/ 修改类「正在执行其他修改操作，请稍候再试」） |
-| `core/ScanControl.ets` | `ScanCancelState(ACTIVE / REQUESTED / HONORED)`、`ScanCancelToken`：`requestCancel(now?)`（幂等，仅首次返回 true）/ `isRequested()` / `isHonored()` / `abortAtCheckpoint(now?)`（未请求 false；请求后首次生效并记录时间，之后持续 true）/ `state() / requestedAt() / honoredAt() / requestCount() / checkpointCount()`；`ScanCancelDecision`、`decideScanCancel(token, phase, now?)`（仅 `ENUMERATING` 调用检查点，`APPLYING / SAVING` 延后，其余阶段不中止）；`scanCancelledMessage` / `scanCancelDeferredMessage`、`ScanStopSummary` + `describeScanStop(summary)`；`LARGE_SCAN_WARN_RECORDS = 50000` + `isLargeScan(recordsSeen, warnAt?)` | 纯逻辑；请求取消不会自动生效，必须在安全边界（目录入口 / 每 32 个条目分块 / 根目录边界）经过检查点；批量停止汇总文案区分「已完成 N 个位置 / 某位置保持更新前的内容 / 某位置已完成写入 / 未开始位置数」 |
+| `core/ScanControl.ets` | `ScanCancelState(ACTIVE / REQUESTED / HONORED)`、`ScanCancelToken`：`requestCancel(now?)`（幂等，仅首次返回 true）/ `isRequested()` / `isHonored()` / `abortAtCheckpoint(now?)`（未请求 false；请求后首次生效并记录时间，之后持续 true）/ `state() / requestedAt() / honoredAt() / requestCount() / checkpointCount()`；`ScanCancelDecision`、`decideScanCancel(token, phase, now?)`（仅 `ENUMERATING` 调用检查点，`APPLYING / SAVING` 延后，其余阶段不中止）；`scanCancelledMessage` / `scanCancelDeferredMessage`、`ScanStopSummary` + `describeScanStop(summary)`；`LARGE_SCAN_WARN_RECORDS = 50000` + `isLargeScan(recordsSeen, warnAt?)`；`describeScanStatus(cancelRequested, progress)` | 纯逻辑；请求取消不会自动生效，必须在安全边界（目录入口 / 每 32 个条目分块 / 根目录边界）经过检查点；批量停止汇总文案区分「已完成 N 个位置 / 某位置保持更新前的内容 / 某位置已完成写入 / 未开始位置数」；`describeScanStatus` 统一生成摘要栏状态：「正在停止更新索引…」/「正在更新索引…」/ 写入阶段「写入 a / b 项」/ 枚举「已发现 n 项（条目较多，可随时停止）」 |
 | `core/Limits.ets` | 统一可调阈值：`SEARCH_LIMIT = 300`、`MAX_STORED_ISSUES = 80`、`MAX_SCAN_ISSUES = 40`、`MAX_SCAN_DEPTH = 40`、`MAX_SCAN_RECORDS = 300000`、`APPLY_BATCH_RECORDS = 2000`、`COMPACT_BATCH_RECORDS = 4000`、`RENAME_JOURNAL_MAX_AGE_MS = 7 天` | 单一来源：`SearchFilters.limit` 默认值、`SearchIndex` 的 limit 回落、`FileSystemScanner` 的深度/异常/条目上限、`IndexService` 的异常存储上限、批大小与日志保留期、`Index.ets` 的 `filters.limit` 全部引用此处，不再各自硬编码 |
 | `core/FileErrors.ets` | 错误码常量（`ERR_PERMISSION_CHECK = 201`、`ERR_PERMISSION_DENIED = 13900012`、`ERR_NOT_PERMITTED = 13900001`、`ERR_NOT_FOUND = 13900002`、`ERR_ALREADY_EXISTS = 13900015`、`ERR_READ_ONLY_FS = 13900027`、`ERR_NAME_TOO_LONG = 13900030`）与 `PERMISSION_DENIED_CODES`；`errorCodeOf / errorMessageOf`；`isPermissionDeniedCode / isPermissionDeniedError / isNotFoundCode / isNotFoundError`；`issueCodeFromNumber / issueCodeForError`；`scanIssueMessage / scanFatalMessage`；`renamePermissionMessage / renameExistsMessage / renameNotFoundMessage / renameNameTooLongMessage / renameReadOnlyMessage / fileMissingMessage`；`messageForRenameError(error, newName)`、`describeRenameFsError(error, fallback)`；`issueCodeLabel(code)`、`isIssueWarningCode(code)` | 纯函数、不抛异常、不修改入参；畸形错误对象（null / 缺字段 / 非数值 code / NaN）一律按未知错误处理（`-1` → `IO_ERROR`）；权限类错误码只在这一处定义，扫描器、`IndexService`、`FileActions`、`SettingsPanel` 全部复用 |
+| `core/Notices.ets` | `NoticeInput`（roots / issues / saveOk / saveMessage / extraNotices / dismissedIds）、`deriveNotices(input)` 纯函数、`findRootName(roots, rootId)` | 输出顺序固定：附加通知 → 保存失败 → 需要重新授权（按 rootId 去重）→ 授权仅本次有效（去重）→ 不可访问位置 → 全局异常（最多 2 条）→ 其它异常汇总（计数 + 首条详情）；最后按 dismissedIds 过滤；不修改入参，页面只在状态变化时计算一次并写入 `@State notices`，`build()` 不再重复计算 |
 | `core/Highlights.ets` | 仅对正向 `PLAIN / NAME / PATH` 词生成高亮区间，去重、排序、合并相邻/重叠区间，切成 `TextSegment[]` 供 `Text + Span` 着色 | 不区分大小写 |
 | `core/Formatters.ets` | `formatSize`、`formatNumber`、`formatListTime`（今天/昨天/同年省略年）、`formatFullTime`、`formatRelativeTime`、`formatScanDuration`（<1s 毫秒 / <60s 秒 1 位小数 / ≥60s 分秒 / ≥1h 小时分，非法值 `0 ms`）、`friendlyPath`（`/storage/Users/currentUser`→`~`，仅展示用） | 展示路径缩写不影响真实路径与文件操作 |
 | `core/RenameRules.ets` | `MAX_NAME_UTF8_BYTES = 255`、`utf8ByteLength`（手写代理对计数，不依赖 TextEncoder）、`validateNewName`（空/空白/首尾空白/未变化/`.`、`..`/含 `/` 或 `\`/控制字符/超长）、`renameSelectionEnd`（文件不选扩展名、文件夹与隐藏文件全选） | 纯逻辑，供对话框校验与选中范围使用，可在 Node 单测 |
@@ -192,8 +207,11 @@ FlashFind/
 | `common/Theme.ets` | 语义色常量（`C_*` → `$r('app.color.*')`，含背景/侧栏/选中/强调渐变与卡片/浮层阴影）、`kindBadgeBg/kindBadgeFg` 文件类型徽标配色、`RENAME_INPUT_ID` | 组件禁止硬编码颜色；浅/深色各 80 个同名令牌定义在 `resources/base` 与 `resources/dark`，随颜色模式自动切换 |
 | `services/AppearanceService.ets` | 外观偏好读写（Preferences）、`ColorMode` 映射、`apply`（`ApplicationContext.setColorMode`） | 取值与 `ConfigurationConstant.ColorMode` 一致：`-1` 跟随系统 / `1` 浅色 / `0` 深色 |
 | `services/FileActions.ets` | `open`（目录走 `reveal`；文件用 `viewData` Want + `FLAG_AUTH_READ_URI_PERMISSION`，80+ 扩展名 MIME 映射；带 `type` 失败后不带 `type` 重试，仍失败回退文件管理器并提示）、`reveal`（`filemanager://openDirectory`，失败回退显式拉起文件管理器）、`copyFile`（`accessSync` 校验存在/可访问 → `MIMETYPE_TEXT_URI` 写入文件 URI，供其他应用粘贴读取）、`copyText`（系统剪贴板文本） | 统一返回 `ActionResult(ok, message)`；`open` / `copyFile` 失败不会静默 |
-| `pages/Index.ets` | 页面状态机：初始化、防抖搜索、扫描调度与取消（每轮批量扫描一个 `ScanCancelToken`、`stopScan()`、停止汇总 toast）、权限/排除/移除/重命名流程、快捷键（含 `F2`）、横幅派生、空状态判定、设置抽屉开关 | 所有失败路径转成 toast 或对话框内错误或横幅，不吞错；检索按索引规模分流：≤ `SYNC_SEARCH_MAX_RECORDS`（4000）同步出结果，超过则 `searchAsync` 协作式异步检索并用递增 `searchSeq` 丢弃过期结果；扫描写入进度显示「写入 x / y 项」；摘要栏右侧固定「停止」按钮，状态文案在条目达到规模提示阈值时追加「（条目较多，可随时停止）」 |
-| `components/*` | 纯展示 + 回调，不直接调用系统服务（仅 `ResultRow` 关闭菜单用 `UIContext.getContextMenuController()`） | `@Prop` 单向、`@Link` 用于搜索头部输入状态与详情面板选中记录 |
+| `services/IndexController.ets` | 页面操作控制器（P1-1 从 `Index.ets` 抽出）：`IndexHost` 回调集合（onToast / onDataChanged / onSearch / onOpenSettings / onActiveRoot / onScanState）；`refreshOnStartup / refreshAll(full) / runScan(ids, full) / stopScan()` 扫描编排与批量租约、根目录切换 `selectRoot / setActiveRoot`、`addRootFlow / reauthorizeFlow / removeRootFlow / addExcludeFlow / removeExcludeFlow / clearIssuesFlow` | 流程逻辑不再与 ArkUI 页面状态耦合：控制器持有当前 `activeRootId`、扫描令牌与最近进度，通过 `IndexHost` 推送扫描状态与提示；`runScan` 根目录循环、取消令牌与汇总文案语义与原页面逐行等价 |
+| `components/RenameDialog.ets` | 重命名弹窗组件：`@Prop target`、`renameAction(target, newName, hooks)`、`onRenamed / onClosed / onBusyChange`；内部 `@State value / error / busy / focused / copying / copyDone / copyTotal / cancelRequested` | 挂载时初始化输入值并按 `renameSelectionEnd` 选中主文件名（90ms 聚焦 + 80ms 选区），卸载时清理定时器；实时校验 `validateNewName`，提交中禁用关闭、复制回退显示进度与「取消复制」；页面只保留 `renameTarget` |
+| `components/settings/*` | `SectionHeader` + `RootsSection`（位置卡片、状态徽标、耗时、移除二次确认）/ `ExcludeSection`（规则输入、标签、移除确认）/ `IssuesSection`（保存失败横幅、异常条目、全部清除）/ `AppearanceSection`（三选一外观）/ `AboutSection`（运行时版本号、作者、版权、MIT 协议展开） | 各分区自持局部状态（确认移除 id、待移除规则、新规则输入、协议展开等），`SettingsPanel` 仅保留抽屉框架、扫描进度与索引统计并向下传递 props/回调 |
+| `pages/Index.ets` | 页面状态与搜索调度：初始化（调用控制器 `refreshOnStartup`）、防抖搜索、文件动作、快捷键分发、空状态判定、设置抽屉开关；扫描/根目录/排除流程经控制器委托方法转发，横幅读取 `deriveNotices` 计算结果，重命名渲染 `RenameDialog` | 所有失败路径转成 toast 或对话框内错误或横幅，不吞错；检索按索引规模分流：≤ `SYNC_SEARCH_MAX_RECORDS`（4000）同步出结果，超过则 `searchAsync` 协作式异步检索并用递增 `searchSeq` 丢弃过期结果；摘要栏状态文案来自 `describeScanStatus`；`build()` 中 `notices` 只读取一次 |
+| `components/*` | 纯展示 + 回调，不直接调用系统服务（仅 `ResultRow` 关闭菜单用 `UIContext.getContextMenuController()`，`RenameDialog` 通过注入的 `renameAction` 完成提交） | `@Prop` 单向、`@Link` 用于搜索头部输入状态与详情面板选中记录；设置分区组件通过回调向页面转发操作 |
 
 ---
 
@@ -354,6 +372,16 @@ class PersistedSnapshot {
 - **启动恢复**：`decideRenameRecovery` 给出三种动作——`REMOVE_NEW`（`copying` 且原文件仍在 → 删除未提交副本；或 `deleting_old` 且原/新文件并存且副本大小等于原文件 → 回滚删除副本）、`COMPLETE`（原文件已不在且新文件存在 → 重命名已完成，索引迁移到新路径并采用磁盘真实 `size / mtime`）、`NONE`（原文件已不在但副本大小异常、并存且大小不一致等无法判定的情况 → 保留全部文件，交由刷新扫描对齐索引）。有处理结果时登记 `RENAME_RECOVERED` 全局异常并在横幅汇总（完成 / 回滚 / 待重试数量）。删除失败会保留日志下次重试；副本清理失败时界面明确给出需手动删除的路径，不再静默吞掉。
 - **流式复制 + 真实元数据**：回退路径按 1 MiB 分块读取原文件并循环补齐短写，每块让出事件循环并通过 `RenameCopyHooks` 回调 `onCopyStart / onCopyProgress`；`isCancelled` 返回 true 时在下一块中止并回滚。复制完成后 `fsync`，再核对副本大小等于原文件、复制期间原文件大小与 mtime 未变；成功时索引使用 `statSync(newPath)` 得到的真实 `size / mtime`（复制产生的新文件修改时间即改名时间），与磁盘一致。
 - **大文件进度与取消**：重命名弹窗在进入复制回退时显示进度条、「复制为新文件 N%（已复制 / 总量）」与「取消复制」按钮，取消后保留原文件并在弹窗内提示「已取消重命名，原文件未改动」；成功时 toast 说明「已复制为新文件，修改时间已更新」。
+
+### 4.4 页面与设置抽屉的拆分（P1-1）
+
+为控制单文件体积与状态耦合，原 2038 行的 `pages/Index.ets` 与 1008 行的 `components/SettingsPanel.ets` 拆为「纯逻辑 + 自持状态组件 + 编排控制器 + 薄页面」：
+
+- **`core/Notices.ets`（纯函数）**：`deriveNotices(input: NoticeInput): Notice[]` 从根目录列表、异常列表、保存状态、额外提示与已忽略 id 派生顶部横幅，顺序固定为 `extraNotices → save_fail → auth_<n>（按 rootId 去重）→ persist_<n> → unavail_<n>（RootStatus.UNAVAILABLE 根目录）→ global_<code>（最多 2 条）→ issues_<n>（其余异常聚合计数）`，最后过滤 `dismissedIds`；不修改入参，便于单测对照参考模型与性能压测。
+- **`ScanControl.describeScanStatus(cancelRequested, progress)`（纯函数）**：统一扫描状态文案——取消请求优先「正在停止更新索引…」；空进度「正在更新索引…」；`APPLYING && applyTotal > 0` 显示「正在更新索引「根名」… 写入 x / y 项」；其余显示「正在索引「根名」… 已发现 N 项」，条目达规模阈值追加「（条目较多，可随时停止）」。
+- **`services/IndexController.ets`**：`IndexHost` 回调集合（`onToast / onDataChanged / onSearch / onOpenSettings / onActiveRoot / onScanState`）把页面 UI 动作与业务编排解耦；`IndexController` 持有 `IndexService` 与扫描令牌、当前根目录、进度、取消标记，负责启动刷新、全量/增量扫描编排（含停止、延迟停止、多根跳过计数）、添加/重新授权/移除索引位置、增删排除规则、清除异常；页面只通过委托方法转发并同步 `@State`。
+- **`components/RenameDialog.ets`**：自持弹窗状态（输入值、错误、忙碌、复制进度、取消标记、定时聚焦与全选主文件名），通过 `renameAction(target, newName, hooks)`、`onRenamed`、`onClosed`、`onBusyChange` 与页面交互；页面仅保留 `renameTarget` 与忙碌标记，弹窗打开时的键盘守卫条件不变。
+- **`components/settings/*`**：`SettingsPanel.ets` 仅保留遮罩、抽屉容器、统计格与分区编排（约 300 行）；`RootsSection`（索引位置卡片、移除二次确认）、`ExcludeSection`（排除规则增删）、`IssuesSection`（异常与提示、保存失败告警）、`AppearanceSection`（跟随系统/浅色/深色）、`AboutSection`（版本、作者、版权、MIT 协议全文展开）、`SectionHeader` 各自独立，行为与拆分前逐项等价。
 
 ---
 
@@ -543,8 +571,9 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 /Applications/DevEco-Studio.app/Contents/tools/node/bin/node scripts/run-core-tests.mjs
 ```
 
-- 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 转译到 `.core-build/` 后执行。
-- 当前结果：**145/145 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案等性能用例输出。
+- 脚本用 DevEco 自带 TypeScript 将 `entry/src/main/ets/core/*.ets` 与 `common/Notice.ets` 按相对目录结构转译到 `.core-build/core`、`.core-build/common` 后执行。
+- 当前结果：**159/159 通过**；含 60k / 200k 条记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、300k 次闸门获取+释放、300k 轮取消令牌请求+检查、300k 轮错误码判定+映射+文案、50,000 条异常派生横幅、100,000 次扫描状态文案等性能用例输出。
+- 顶部横幅与扫描文案专项（14 例）：空输入与根目录查找、保存失败、重新授权与持久化去重、不可访问根目录、全局异常上限与回退、其余异常聚合、`dismissedIds` 过滤、纯函数无副作用、20,000 组随机输入对照独立参考模型、50,000 条异常派生性能（实测 < 10 ms，阈值 500 ms）、`describeScanStatus` 取消/写入/枚举/规模阈值/千分位/负数边界与 100,000 次调用性能（实测 < 20 ms，阈值 500 ms）。
 
 ### 9.3 真机验证清单（建议）
 
@@ -554,6 +583,8 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=re
 - 打开文件、文件夹、在文件管理器中定位、复制路径/文件名；观察不同系统版本文件管理器定位回退是否生效。
 - 复制文件：选中结果按 `Ctrl + C`（或右键「复制文件」、详情面板「复制文件」），到聊天窗口 / 文件管理器中粘贴，确认识别为文件并能发送 / 粘贴；再把磁盘上的源文件删除（不刷新索引）后复制，应提示文件不存在而非静默成功。
 - 重命名：结果右键「重命名…」/ `F2` 打开对话框，默认只选中主文件名并保留扩展名；输入合法新名称回车后，磁盘文件、结果列表与详情路径立即更新，重启应用后索引仍显示新名称；同名、空名称、含 `/` 等非法输入被拦截并显示原因；对只读授权位置给出重新授权提示。
+- 重命名弹窗（拆分后）：「关于」版本号与 MIT 全文展开正常；仅授予只读授权的位置改名时弹窗内出现复制进度条与「取消复制」，取消后原文件不变并提示「已取消重命名，原文件未改动」；弹窗打开期间按 `Esc` 关闭且焦点回到搜索框。
+- 设置抽屉分区（拆分后）：索引位置卡片（状态徽标、友好路径、`文件 N · 文件夹 M`、耗时、重新授权/重建索引/移除与二次确认）、排除规则标签增删、异常与提示条目、外观三选一、索引信息统计与关于信息均与拆分前一致；窗口最大化后滚动可到达底部「关于」。
 - 键盘模态守卫：重命名弹窗打开时按 `F5` 不应启动扫描（快照时间戳不变）、按 `Ctrl+K` 焦点仍留在弹窗输入框（继续输入的新字符进入重命名输入框而非搜索框）、按 `Ctrl+C` 不复制背后选中的文件；设置抽屉打开时按 `F5` / `Ctrl+K` 不穿透，仅 `Esc` 关闭。
 - 键盘复制分流：选中结果后直接按 `Ctrl+C` 复制文件并提示「已复制文件…」；在搜索框内用 `Shift + ←/→` 或鼠标拖选查询文字后按 `Ctrl+C` 不再触发文件复制，粘贴到输入框得到的是所选文本。
 - 服务层互斥守卫：批量刷新多个索引位置期间（F5），尝试重命名、移除索引位置、增删排除规则、清除异常均应提示正在更新索引/正在执行其他修改操作且索引状态不变；刷新结束后（含多个根目录之间）这些操作恢复正常；界面状态在根目录之间不闪烁为「空闲」。

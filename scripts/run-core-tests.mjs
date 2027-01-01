@@ -15,7 +15,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const CORE_DIR = path.join(ROOT, 'entry/src/main/ets/core');
+const COMMON_DIR = path.join(ROOT, 'entry/src/main/ets/common');
 const OUT_DIR = path.join(ROOT, '.core-build');
+const OUT_CORE_DIR = path.join(OUT_DIR, 'core');
+const OUT_COMMON_DIR = path.join(OUT_DIR, 'common');
 
 // TypeScript 查找顺序：官方 Command Line Tools（CI / 无 IDE）→ DevEco Studio（用户目录、系统目录）
 const HOME_DIR = process.env.HOME || '';
@@ -41,41 +44,48 @@ const require = createRequire(import.meta.url);
 const ts = require(tsPath);
 
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
-fs.mkdirSync(OUT_DIR, { recursive: true });
-for (const file of fs.readdirSync(CORE_DIR)) {
-  if (!file.endsWith('.ets')) continue;
-  const src = fs.readFileSync(path.join(CORE_DIR, file), 'utf8');
-  const out = ts.transpileModule(src, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true
-    },
-    fileName: file.replace(/\.ets$/, '.ts')
-  });
-  fs.writeFileSync(path.join(OUT_DIR, file.replace(/\.ets$/, '.js')), out.outputText);
+fs.mkdirSync(OUT_CORE_DIR, { recursive: true });
+fs.mkdirSync(OUT_COMMON_DIR, { recursive: true });
+// 保持 core/ 与 common/ 的相对目录结构，使 core 中的 `../common/Notice` 导入可被 Node 解析
+for (const [srcDir, outDir] of [[CORE_DIR, OUT_CORE_DIR], [COMMON_DIR, OUT_COMMON_DIR]]) {
+  for (const file of fs.readdirSync(srcDir)) {
+    if (!file.endsWith('.ets')) continue;
+    const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    const out = ts.transpileModule(src, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        esModuleInterop: true
+      },
+      fileName: file.replace(/\.ets$/, '.ts')
+    });
+    fs.writeFileSync(path.join(outDir, file.replace(/\.ets$/, '.js')), out.outputText);
+  }
 }
 
-const M = require(path.join(OUT_DIR, 'Models.js'));
-const C = require(path.join(OUT_DIR, 'FileClassifier.js'));
-const E = require(path.join(OUT_DIR, 'ExcludeRules.js'));
-const Q = require(path.join(OUT_DIR, 'QueryParser.js'));
-const S = require(path.join(OUT_DIR, 'SearchIndex.js'));
-const H = require(path.join(OUT_DIR, 'Highlights.js'));
-const F = require(path.join(OUT_DIR, 'Formatters.js'));
-const R = require(path.join(OUT_DIR, 'RenameRules.js'));
-const SC = require(path.join(OUT_DIR, 'SnapshotSchema.js'));
-const CW = require(path.join(OUT_DIR, 'ChunkWrite.js'));
-const SS = require(path.join(OUT_DIR, 'SaveScheduler.js'));
-const RJ = require(path.join(OUT_DIR, 'RenameJournal.js'));
-const TK = require(path.join(OUT_DIR, 'TopK.js'));
-const PO = require(path.join(OUT_DIR, 'PostingOps.js'));
-const SB = require(path.join(OUT_DIR, 'ScanBudget.js'));
-const KR = require(path.join(OUT_DIR, 'KeyRouting.js'));
-const OG = require(path.join(OUT_DIR, 'OperationGate.js'));
-const SCN = require(path.join(OUT_DIR, 'ScanControl.js'));
-const FE = require(path.join(OUT_DIR, 'FileErrors.js'));
-const LIM = require(path.join(OUT_DIR, 'Limits.js'));
+const core = (name) => require(path.join(OUT_CORE_DIR, name));
+const M = core('Models.js');
+const C = core('FileClassifier.js');
+const E = core('ExcludeRules.js');
+const Q = core('QueryParser.js');
+const S = core('SearchIndex.js');
+const H = core('Highlights.js');
+const F = core('Formatters.js');
+const R = core('RenameRules.js');
+const SC = core('SnapshotSchema.js');
+const CW = core('ChunkWrite.js');
+const SS = core('SaveScheduler.js');
+const RJ = core('RenameJournal.js');
+const TK = core('TopK.js');
+const PO = core('PostingOps.js');
+const SB = core('ScanBudget.js');
+const KR = core('KeyRouting.js');
+const OG = core('OperationGate.js');
+const SCN = core('ScanControl.js');
+const FE = core('FileErrors.js');
+const LIM = core('Limits.js');
+const NTC = core('Notices.js');
+const NOTICE = require(path.join(OUT_COMMON_DIR, 'Notice.js'));
 
 let passed = 0;
 const failures = [];
@@ -4062,6 +4072,375 @@ test('FileErrors：300,000 轮判定 + 映射 + 文案生成性能', () => {
   console.log(`    · FileErrors：300,000 轮判定 + 映射 + 文案，${ms} ms`);
   ok(acc > 0);
   ok(ms < 600, '错误码映射性能异常：' + ms + ' ms');
+});
+
+// ---------- 顶部横幅派生与扫描状态文案（core/Notices.ets / ScanControl.describeScanStatus，P1-1） ----------
+const NTONE = NOTICE.NoticeTone;
+const NACT = NOTICE.NoticeAction;
+
+function mkRoot(id, name, status = M.RootStatus.READY, error = '') {
+  const r = new M.IndexRoot();
+  r.id = id;
+  r.name = name;
+  r.status = status;
+  r.error = error;
+  return r;
+}
+function mkIssue(id, code, rootId, message = 'msg-' + id, path = '', detail = '') {
+  return new M.IndexIssue(id, NOW, code, path, message, rootId, detail);
+}
+function noticeInput(over = {}) {
+  const input = new NTC.NoticeInput();
+  if (over.roots) input.roots = over.roots;
+  if (over.issues) input.issues = over.issues;
+  if (over.saveOk !== undefined) input.saveOk = over.saveOk;
+  if (over.saveMessage !== undefined) input.saveMessage = over.saveMessage;
+  if (over.extraNotices) input.extraNotices = over.extraNotices;
+  if (over.dismissedIds) input.dismissedIds = over.dismissedIds;
+  return input;
+}
+function noticeDigest(n) {
+  return [n.id, n.tone, n.title, n.detail, n.action, n.actionLabel];
+}
+function mkProgress(over = {}) {
+  const p = new M.ScanProgress();
+  if (over.phase !== undefined) p.phase = over.phase;
+  if (over.rootName !== undefined) p.rootName = over.rootName;
+  if (over.filesSeen !== undefined) p.filesSeen = over.filesSeen;
+  if (over.dirsVisited !== undefined) p.dirsVisited = over.dirsVisited;
+  if (over.dirsSkipped !== undefined) p.dirsSkipped = over.dirsSkipped;
+  if (over.applied !== undefined) p.applied = over.applied;
+  if (over.applyTotal !== undefined) p.applyTotal = over.applyTotal;
+  if (over.elapsedMs !== undefined) p.elapsedMs = over.elapsedMs;
+  return p;
+}
+
+test('Notices：空输入、findRootName 与输出顺序稳定', () => {
+  const input = noticeInput();
+  deepEq(NTC.deriveNotices(input), [], '空输入');
+  eq(NTC.findRootName([mkRoot('a', '文档'), mkRoot('b', '下载')], 'b'), '下载');
+  eq(NTC.findRootName([mkRoot('a', '文档')], 'zzz'), '');
+  eq(NTC.findRootName([], 'a'), '');
+  // 空输入再调用结果一致（纯函数无内部状态）
+  deepEq(NTC.deriveNotices(input), [], '重复调用');
+});
+
+test('Notices：保存失败横幅（无 / 有 saveMessage）', () => {
+  const a = NTC.deriveNotices(noticeInput({ saveOk: false }));
+  eq(a.length, 1);
+  deepEq(noticeDigest(a[0]), ['save_fail', NTONE.ERROR, '索引未能写入本地缓存',
+    '当前会话仍可搜索，但重启后可能丢失本次更新，请检查可用存储空间。', NACT.OPEN_SETTINGS, '查看设置']);
+  const b = NTC.deriveNotices(noticeInput({ saveOk: false, saveMessage: '磁盘已满' }));
+  eq(b[0].detail, '磁盘已满。当前会话仍可搜索，但重启后可能丢失本次更新，请检查可用存储空间。');
+});
+
+test('Notices：需要重新授权（单个 / 多个 / 根目录缺失 / 去重 / 全局权限异常分流）', () => {
+  const roots = [mkRoot('r1', '文档'), mkRoot('r2', '下载')];
+  const one = NTC.deriveNotices(noticeInput({
+    roots,
+    issues: [mkIssue('i1', M.IssueCode.PERMISSION_DENIED, 'r1'),
+      mkIssue('i2', M.IssueCode.PERMISSION_DENIED, 'r1')]
+  }));
+  eq(one.length, 1);
+  eq(one[0].id, 'auth_1');
+  eq(one[0].title, '「文档」 需要重新授权');
+  eq(one[0].tone, NTONE.WARN);
+  eq(one[0].actionLabel, '去授权');
+
+  const two = NTC.deriveNotices(noticeInput({
+    roots,
+    issues: [mkIssue('i1', M.IssueCode.PERMISSION_DENIED, 'r1'),
+      mkIssue('i2', M.IssueCode.PERMISSION_DENIED, 'r2')]
+  }));
+  eq(two[0].id, 'auth_2');
+  eq(two[0].title, '2 个索引位置需要重新授权');
+
+  // 根目录找不到（名称缺失）时即使只有一个 id 也回退为「N 个索引位置…」标题
+  const missing = NTC.deriveNotices(noticeInput({
+    roots,
+    issues: [mkIssue('i1', M.IssueCode.PERMISSION_DENIED, 'ghost')]
+  }));
+  eq(missing[0].id, 'auth_1');
+  eq(missing[0].title, '1 个索引位置需要重新授权');
+
+  // 无 rootId 的 PERMISSION_DENIED 属于全局异常，不计入授权横幅
+  const globalPerm = NTC.deriveNotices(noticeInput({
+    roots,
+    issues: [mkIssue('i1', M.IssueCode.PERMISSION_DENIED, '', '全局权限扫描异常', '', 'detail-x')]
+  }));
+  eq(globalPerm.length, 1);
+  eq(globalPerm[0].id, 'global_' + M.IssueCode.PERMISSION_DENIED);
+  eq(globalPerm[0].title, '全局权限扫描异常');
+  eq(globalPerm[0].detail, 'detail-x');
+});
+
+test('Notices：授权仅本次有效（单 / 多 / 去重 / 空 rootId 现状固定）', () => {
+  const one = NTC.deriveNotices(noticeInput({
+    issues: [mkIssue('p1', M.IssueCode.PERSIST_FAILED, 'r1'),
+      mkIssue('p2', M.IssueCode.PERSIST_FAILED, 'r1')]
+  }));
+  eq(one.length, 1);
+  eq(one[0].id, 'persist_1');
+  eq(one[0].title, '授权仅在本次会话有效');
+  eq(one[0].detail, '应用重启后需要重新授权，索引缓存仍会保留，可继续搜索。');
+
+  const two = NTC.deriveNotices(noticeInput({
+    issues: [mkIssue('p1', M.IssueCode.PERSIST_FAILED, 'r1'),
+      mkIssue('p2', M.IssueCode.PERSIST_FAILED, 'r2')]
+  }));
+  eq(two[0].id, 'persist_2');
+  eq(two[0].title, '2 个索引位置授权仅本次有效');
+
+  // 空 rootId 的 PERSIST_FAILED 仍归入持久化横幅（现状保持），不进入全局异常
+  const empty = NTC.deriveNotices(noticeInput({
+    issues: [mkIssue('p1', M.IssueCode.PERSIST_FAILED, '')]
+  }));
+  eq(empty.length, 1);
+  eq(empty[0].id, 'persist_1');
+  eq(empty[0].title, '授权仅在本次会话有效');
+});
+
+test('Notices：不可访问索引位置（单 / 多 / error 汇总 / 空 error 被后续非空覆盖）', () => {
+  const roots = [
+    mkRoot('r1', '文档', M.RootStatus.UNAVAILABLE, ''),
+    mkRoot('r2', '下载', M.RootStatus.UNAVAILABLE, '权限已失效'),
+    mkRoot('r3', '桌面', M.RootStatus.UNAVAILABLE, '第二个错误不会覆盖'),
+    mkRoot('r4', '图片', M.RootStatus.READY, '正常根目录的 error 不参与')
+  ];
+  const got = NTC.deriveNotices(noticeInput({ roots }));
+  eq(got.length, 1);
+  eq(got[0].id, 'unavail_3');
+  eq(got[0].tone, NTONE.ERROR);
+  eq(got[0].title, '3 个索引位置当前不可访问');
+  eq(got[0].detail, '权限已失效。已保留上次的索引内容，可继续搜索。');
+  eq(got[0].actionLabel, '查看');
+
+  const single = NTC.deriveNotices(noticeInput({
+    roots: [mkRoot('r1', '文档', M.RootStatus.UNAVAILABLE, '')]
+  }));
+  eq(single[0].id, 'unavail_1');
+  eq(single[0].title, '「文档」 当前不可访问');
+  eq(single[0].detail, '已保留上次的索引内容，可继续搜索。');
+});
+
+test('Notices：全局异常最多展示 2 条且 detail 为空时回退提示', () => {
+  const issues = [
+    mkIssue('g1', M.IssueCode.CACHE_CORRUPTED, '', '缓存损坏', '', ''),
+    mkIssue('g2', M.IssueCode.CACHE_REPAIRED, '', '缓存已修复', '', '已忽略 2 条'),
+    mkIssue('g3', M.IssueCode.SCAN_LIMIT, '', '达到扫描上限', '', ''),
+    mkIssue('g4', M.IssueCode.IO_ERROR, '', '第三条全局异常', '', '')
+  ];
+  const got = NTC.deriveNotices(noticeInput({ issues }));
+  eq(got.length, 2);
+  eq(got[0].id, 'global_' + M.IssueCode.CACHE_CORRUPTED);
+  eq(got[0].title, '缓存损坏');
+  eq(got[0].detail, '已自动恢复，建议刷新索引。');
+  eq(got[0].tone, NTONE.WARN);
+  eq(got[0].action, NACT.NONE);
+  eq(got[0].actionLabel, '');
+  eq(got[1].id, 'global_' + M.IssueCode.CACHE_REPAIRED);
+  eq(got[1].detail, '已忽略 2 条');
+});
+
+test('Notices：其它异常汇总计数、首条详情与完整组合顺序', () => {
+  const extra = new NOTICE.Notice('env_fail', NTONE.ERROR, '无法获取应用上下文', '启动失败', NACT.NONE, '');
+  const roots = [
+    mkRoot('r1', '文档', M.RootStatus.UNAVAILABLE, '设备未挂载'),
+    mkRoot('r2', '下载', M.RootStatus.NEEDS_AUTH, ''),
+    mkRoot('r3', '桌面', M.RootStatus.NEEDS_AUTH, '')
+  ];
+  const issues = [
+    mkIssue('o1', M.IssueCode.RENAME_RECOVERED, 'r1', '已恢复重命名', '', ''),
+    mkIssue('a1', M.IssueCode.PERMISSION_DENIED, 'r2', '需要授权'),
+    mkIssue('o2', M.IssueCode.IO_ERROR, 'r1', '读取失败 1', ''),
+    mkIssue('p1', M.IssueCode.PERSIST_FAILED, 'r2', '仅本次有效'),
+    mkIssue('g1', M.IssueCode.CACHE_CORRUPTED, '', '缓存损坏', '', ''),
+    mkIssue('o3', M.IssueCode.SCAN_LIMIT, 'r3', '达到上限', '')
+  ];
+  const got = NTC.deriveNotices(noticeInput({
+    roots, issues, saveOk: false, saveMessage: '空间不足', extraNotices: [extra], dismissedIds: []
+  }));
+  deepEq(got.map((n) => n.id), [
+    'env_fail', 'save_fail', 'auth_1', 'persist_1', 'unavail_1',
+    'global_' + M.IssueCode.CACHE_CORRUPTED, 'issues_3'
+  ], '完整组合 id 顺序');
+  eq(got[0], extra, 'extraNotices 原样输出');
+  eq(got[2].title, '「下载」 需要重新授权');
+  eq(got[3].title, '授权仅在本次会话有效');
+  eq(got[4].title, '「文档」 当前不可访问');
+  eq(got[4].detail, '设备未挂载。已保留上次的索引内容，可继续搜索。');
+  eq(got[5].detail, '已自动恢复，建议刷新索引。');
+  eq(got[6].title, '索引更新发现 3 条异常');
+  eq(got[6].detail, '已恢复重命名', '其它异常详情取第一条');
+  eq(got[6].action, NACT.OPEN_SETTINGS);
+  eq(got[6].actionLabel, '查看');
+});
+
+test('Notices：dismissedIds 过滤（部分 / 全部 / 未命中），不修改入参', () => {
+  const extra = new NOTICE.Notice('env_fail', NTONE.ERROR, '环境', '详情', NACT.NONE, '');
+  const input = noticeInput({
+    extraNotices: [extra],
+    saveOk: false,
+    issues: [mkIssue('o1', M.IssueCode.IO_ERROR, 'r1', '读取失败')],
+    dismissedIds: ['save_fail', 'not-exist']
+  });
+  const got = NTC.deriveNotices(input);
+  deepEq(got.map((n) => n.id), ['env_fail', 'issues_1']);
+  deepEq(input.dismissedIds, ['save_fail', 'not-exist'], 'dismissedIds 不被修改');
+  const all = NTC.deriveNotices(noticeInput({
+    extraNotices: [extra], saveOk: false, dismissedIds: ['env_fail', 'save_fail']
+  }));
+  deepEq(all, []);
+});
+
+test('Notices：纯函数无副作用（入参不变 + 重复调用逐字节一致）', () => {
+  const roots = [mkRoot('r1', '文档', M.RootStatus.NEEDS_AUTH, '')];
+  const issues = [mkIssue('i1', M.IssueCode.PERMISSION_DENIED, 'r1'), mkIssue('i2', M.IssueCode.IO_ERROR, 'r1')];
+  const rootsSnap = JSON.stringify(roots);
+  const issuesSnap = JSON.stringify(issues);
+  const input = noticeInput({ roots, issues, saveOk: false });
+  const a = NTC.deriveNotices(input);
+  const b = NTC.deriveNotices(input);
+  deepEq(a.map(noticeDigest), b.map(noticeDigest));
+  eq(JSON.stringify(roots), rootsSnap, 'roots 不被修改');
+  eq(JSON.stringify(issues), issuesSnap, 'issues 不被修改');
+  // 交替不同输入 2000 轮，结果始终一致
+  const input2 = noticeInput({ saveOk: true, issues: [] });
+  for (let k = 0; k < 2000; k++) {
+    const r = k % 2 === 0 ? a : NTC.deriveNotices(input2);
+    eq(r.length, k % 2 === 0 ? a.length : 0);
+  }
+});
+
+test('Notices：20,000 组随机输入对照独立参考模型', () => {
+  const CODES = [M.IssueCode.PERMISSION_DENIED, M.IssueCode.PERSIST_FAILED, M.IssueCode.NOT_FOUND,
+    M.IssueCode.IO_ERROR, M.IssueCode.SCAN_LIMIT, M.IssueCode.CACHE_CORRUPTED, M.IssueCode.CACHE_REPAIRED,
+    M.IssueCode.RENAME_RECOVERED];
+  const STATUSES = [M.RootStatus.READY, M.RootStatus.EMPTY, M.RootStatus.NEEDS_AUTH, M.RootStatus.UNAVAILABLE];
+  let seed = 20270101;
+  const rnd = (n) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed % n;
+  };
+  for (let iter = 0; iter < 20000; iter++) {
+    const roots = [];
+    const rc = rnd(4);
+    for (let i = 0; i < rc; i++) {
+      roots.push(mkRoot('r' + i, '根' + i, STATUSES[rnd(4)], rnd(3) === 0 ? 'err' + i : ''));
+    }
+    const issues = [];
+    const ic = rnd(10);
+    for (let i = 0; i < ic; i++) {
+      const code = CODES[rnd(CODES.length)];
+      const rootId = rnd(4) === 0 ? '' : 'r' + rnd(Math.max(1, rc + 1));
+      issues.push(mkIssue('i' + i, code, rootId, '消息' + i, '', rnd(2) === 0 ? '详情' + i : ''));
+    }
+    const saveOk = rnd(3) !== 0;
+    const extra = [];
+    if (rnd(5) === 0) extra.push(new NOTICE.Notice('x', NTONE.INFO, '附加', '', NACT.NONE, ''));
+    const dismissed = rnd(2) === 0 ? ['x', 'save_fail', 'auth_1'] : [];
+    const got = NTC.deriveNotices(noticeInput({
+      roots, issues, saveOk, saveMessage: rnd(2) === 0 ? '保存失败' : '', extraNotices: extra, dismissedIds: dismissed
+    }));
+    // 参考模型：逐条核对核心不变量
+    const authIds = [];
+    const persistIds = [];
+    const globals = [];
+    let others = 0;
+    for (const it of issues) {
+      if (it.code === M.IssueCode.PERMISSION_DENIED && it.rootId.length > 0) {
+        if (!authIds.includes(it.rootId)) authIds.push(it.rootId);
+      } else if (it.code === M.IssueCode.PERSIST_FAILED) {
+        if (!persistIds.includes(it.rootId)) persistIds.push(it.rootId);
+      } else if (it.rootId.length === 0) globals.push(it);
+      else others++;
+    }
+    const unavailable = roots.filter((r) => r.status === M.RootStatus.UNAVAILABLE);
+    const expectedIds = [];
+    for (const e of extra) expectedIds.push(e.id);
+    if (!saveOk) expectedIds.push('save_fail');
+    if (authIds.length > 0) expectedIds.push('auth_' + authIds.length);
+    if (persistIds.length > 0) expectedIds.push('persist_' + persistIds.length);
+    if (unavailable.length > 0) expectedIds.push('unavail_' + unavailable.length);
+    for (let g = 0; g < globals.length && g < 2; g++) expectedIds.push('global_' + globals[g].code);
+    if (others > 0) expectedIds.push('issues_' + others);
+    const expected = expectedIds.filter((id) => !dismissed.includes(id));
+    deepEq(got.map((n) => n.id), expected, 'iter ' + iter);
+    ok(got.every((n) => n.title.length > 0 || n.id.startsWith('global_')));
+  }
+});
+
+test('Notices：50,000 条异常派生性能（约 < 500 ms）', () => {
+  const issues = [];
+  for (let i = 0; i < 50000; i++) {
+    if (i < 100 && i % 5 === 0) {
+      issues.push(mkIssue('i' + i, M.IssueCode.PERMISSION_DENIED, 'r' + (i / 5), '消息' + i));
+    } else {
+      issues.push(mkIssue('i' + i, M.IssueCode.IO_ERROR, 'r' + (i % 20), '消息' + i));
+    }
+  }
+  const roots = [];
+  for (let i = 0; i < 20; i++) roots.push(mkRoot('r' + i, '根' + i));
+  const input = noticeInput({ roots, issues, saveOk: false, dismissedIds: ['x'] });
+  const t0 = Date.now();
+  const got = NTC.deriveNotices(input);
+  const ms = Date.now() - t0;
+  console.log(`    · Notices：50,000 条异常派生 ${ms} ms，输出 ${got.length} 条`);
+  eq(got.length, 3, 'save_fail + auth_20 + issues_49980');
+  deepEq(got.map((n) => n.id), ['save_fail', 'auth_20', 'issues_49980']);
+  eq(got[1].title, '20 个索引位置需要重新授权');
+  eq(got[2].detail, '消息1', '其它异常详情取第一条');
+  ok(ms < 500, 'Notices 派生性能异常：' + ms + ' ms');
+});
+
+test('ScanControl.describeScanStatus：取消 / 空进度 / 写入阶段 / 空根名', () => {
+  eq(SCN.describeScanStatus(true, null), '正在停止更新索引…');
+  eq(SCN.describeScanStatus(true, mkProgress({ phase: M.ScanPhase.APPLYING, applyTotal: 10, applied: 3 })),
+    '正在停止更新索引…', '取消请求优先于任何进度');
+  eq(SCN.describeScanStatus(false, null), '正在更新索引…');
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.APPLYING, rootName: '文档', applied: 1234, applyTotal: 5000 })),
+    '正在更新索引「文档」… 写入 1,234 / 5,000 项');
+  // APPLYING 但总数未知（0）时退回枚举文案
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.APPLYING, rootName: '文档', applied: 7, applyTotal: 0, filesSeen: 12 })),
+    '正在索引「文档」… 已发现 12 项');
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: '', filesSeen: 99 })),
+    '正在更新索引…', '空根名回退通用文案');
+});
+
+test('ScanControl.describeScanStatus：枚举阶段、规模阈值边界与各阶段取值', () => {
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: '代码', filesSeen: 0 })),
+    '正在索引「代码」… 已发现 0 项');
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: '代码', filesSeen: 49999 })),
+    '正在索引「代码」… 已发现 49,999 项');
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: '代码', filesSeen: 50000 })),
+    '正在索引「代码」… 已发现 50,000 项（条目较多，可随时停止）');
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: '代码', filesSeen: 1234567 })),
+    '正在索引「代码」… 已发现 1,234,567 项（条目较多，可随时停止）');
+  for (const ph of [M.ScanPhase.IDLE, M.ScanPhase.SAVING, M.ScanPhase.DONE, M.ScanPhase.CANCELLED]) {
+    eq(SCN.describeScanStatus(false, mkProgress({ phase: ph, rootName: '下载', filesSeen: 5 })),
+      '正在索引「下载」… 已发现 5 项', 'phase=' + ph);
+  }
+  // 负数按四舍五入格式输出（保持 formatNumber 现状）
+  eq(SCN.describeScanStatus(false, mkProgress({ phase: M.ScanPhase.ENUMERATING, rootName: 'x', filesSeen: -3 })),
+    '正在索引「x」… 已发现 -3 项');
+});
+
+test('ScanControl.describeScanStatus：纯函数（不修改进度）与 100,000 次调用性能', () => {
+  const p = mkProgress({ phase: M.ScanPhase.APPLYING, rootName: '文档', applied: 10, applyTotal: 20, filesSeen: 30 });
+  const snap = JSON.stringify(p);
+  const a = SCN.describeScanStatus(false, p);
+  const b = SCN.describeScanStatus(false, p);
+  eq(a, b);
+  eq(JSON.stringify(p), snap, 'progress 不被修改');
+  const t0 = Date.now();
+  let last = '';
+  for (let i = 0; i < 100000; i++) {
+    last = SCN.describeScanStatus(i % 7 === 0, i % 2 === 0 ? p : null);
+  }
+  const ms = Date.now() - t0;
+  console.log(`    · ScanControl：100,000 次状态文案 ${ms} ms`);
+  ok(last.length > 0);
+  ok(ms < 500, 'describeScanStatus 性能异常：' + ms + ' ms');
 });
 
 // ---------- 性能冒烟 ----------

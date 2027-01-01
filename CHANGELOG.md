@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### 改进（可维护性 / 页面与设置抽屉拆分，P1-1）
+
+- **新增 `core/Notices.ets`**（纯逻辑，可单测）：`NoticeInput / Notice` 类型与 `findRootName(roots, rootId)`、`deriveNotices(input)`——从根目录、异常、保存状态、额外提示与已忽略 id 派生顶部横幅，顺序固定为 `extraNotices → save_fail → auth_<n> → persist_<n> → unavail_<n> → global_<code>（最多 2 条）→ issues_<n>`，按 rootId 去重、不修改入参；页面 `buildNotices()` 删除，改为 `refreshNotices()` 调纯函数
+- **`core/ScanControl.ets` 新增 `describeScanStatus(cancelRequested, progress)`**：统一摘要栏扫描状态文案（取消请求 → 「正在停止更新索引…」；写入阶段 → 「正在更新索引「X」… 写入 x / y 项」；枚举阶段 → 「正在索引「X」… 已发现 N 项」，规模达阈值追加提示），`Index.ets` 原 `scanStatusText()` 改为单行委托
+- **新增 `services/IndexController.ets`**：`IndexHost` 回调集合（`onToast / onDataChanged / onSearch / onOpenSettings / onActiveRoot / onScanState`）+ `IndexController`（扫描编排、令牌与取消、进度、根目录/排除/异常流程，`runScan` 的延迟停止与跳过计数逻辑与原页面逐行等价）；`pages/Index.ets` 只保留页面状态、搜索调度、文件动作、快捷键、空状态与委托方法（2038 → 约 1280 行），所有扫描/根目录/排除/异常流程经控制器转发，启动流程与 `refreshFromService` 末尾补充 `refreshNotices()`
+- **新增 `components/RenameDialog.ets`**：重命名弹窗改为自持状态组件（输入值/错误/忙碌/复制进度/取消标记、定时聚焦与全选主文件名），经 `renameAction(target, newName, hooks)`、`onRenamed / onClosed / onBusyChange` 与页面交互，UI 与文案和原 `RenameOverlay` 一致；页面只保留 `renameTarget` 与忙碌标记，快捷键守卫条件（`renameTarget !== null`）与点击空白判断不变
+- **设置抽屉拆分**：`SettingsPanel.ets`（1008 → 约 300 行）只保留遮罩、抽屉容器、统计格与分区编排；新增 `components/settings/`——`SectionHeader`、`RootsSection`（根目录卡片、移除二次确认、重新授权/重建索引/移除）、`ExcludeSection`（规则增删与移除确认条）、`IssuesSection`（异常列表、保存失败告警、全部清除）、`AppearanceSection`（三选一切换）、`AboutSection`（版本号读取、作者/版权、MIT 协议全文展开），各分区行为与原实现逐项等价
+- 测试：`scripts/run-core-tests.mjs` 编译输出改为 `.core-build/core` 与 `.core-build/common`（保持相对导入可解析），新增 14 个用例（用例总数 145 → 159）：空输入与根目录查找、保存失败、重新授权单/多/去重/缺失根目录回退文案、持久化横幅单/多/去重、不可访问根目录与首个非空 error 提取、全局异常上限与空 detail 回退、其余异常聚合与完整 id 顺序、`dismissedIds` 过滤且不改入参、纯函数无副作用（入参 JSON 不变 + 2000 轮交替调用一致）、20,000 组随机输入对照独立参考模型、50,000 条异常派生性能（实测 0 ms，阈值 500 ms）、`describeScanStatus` 取消/空进度/写入/枚举/根名缺失、规模阈值边界（49999 / 50000 / 1234567）与千分位、纯函数不改 progress 与 100,000 次调用性能（实测 7 ms，阈值 500 ms）
+- 模拟器端到端（HarmonyOS 6.1.1 / API 24，临时副本注入探针与种子数据，仓库未加测试代码）：探针全 true——`init.total=0 busy=false`、添加根目录、扫描 4 文件 2 文件夹 0 异常、添加不存在路径得 `unavailable` 根与 `NOT_FOUND` 异常且提示「已添加，但未能持久化授权，重启后需重新授权」、重启加载快照统计一致；界面实测：横幅「「probe9-missing」需要重新授权 / 去授权」与「索引更新发现 1 条异常 / 查看」、列表 6 项；设置抽屉最大化后滚动可见索引位置卡片（已就绪/需授权、`文件 4 · 文件夹 2 · 更新于 刚刚 · 耗时 51 ms`、移除/重新授权/重建索引）、排除规则内置标签、异常与提示条目、外观三选一、索引信息统计、关于（`闪搜 FlashFind v1.4.1`、作者、版权、`MIT License 查看全文` 展开显示全文）；选中结果按 `F2` 弹出重命名弹窗（默认名称与提示一致），输入新名称回车两次后重命名成功、toast 提示且列表与磁盘同步；搜索 `report` 得 2 项，`Esc` 清空；`F5` 刷新后快照 `lastScanAt` 前进
+
 ### 改进（可维护性 / 错误码映射与统一阈值收拢）
 
 - **新增 `core/FileErrors.ets`**（纯逻辑，可单测）：集中定义鸿蒙文件系统错误码常量（`201 / 13900012 / 13900001` 权限类、`13900002` 不存在、`13900015` 已存在、`13900027` 只读文件系统、`13900030` 名称过长）与 `PERMISSION_DENIED_CODES`；提供 `errorCodeOf / errorMessageOf`（畸形错误对象安全取值，非数值 / NaN / 缺失一律 `-1` / `''`）、`isPermissionDeniedCode / isPermissionDeniedError / isNotFoundCode / isNotFoundError`、`issueCodeFromNumber / issueCodeForError`（错误 → `PERMISSION_DENIED / NOT_FOUND / IO_ERROR`）、`scanIssueMessage / scanFatalMessage`、`renamePermissionMessage / renameExistsMessage / renameNotFoundMessage / renameNameTooLongMessage / renameReadOnlyMessage / fileMissingMessage`、`messageForRenameError(error, newName)`、`describeRenameFsError(error, fallback)`、`issueCodeLabel` 与 `isIssueWarningCode`

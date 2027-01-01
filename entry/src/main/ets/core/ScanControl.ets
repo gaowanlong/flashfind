@@ -1,4 +1,5 @@
-import { ScanPhase } from './Models';
+import { ScanPhase, ScanProgress } from './Models';
+import { formatNumber } from './Formatters';
 
 /**
  * 扫描取消令牌状态：未请求 → 已请求（等待检查点消费）→ 已生效（扫描循环已中止）
@@ -166,4 +167,32 @@ export const LARGE_SCAN_WARN_RECORDS: number = 50000;
 export function isLargeScan(recordsSeen: number, warnAt: number = LARGE_SCAN_WARN_RECORDS): boolean {
   const threshold: number = warnAt > 0 ? warnAt : LARGE_SCAN_WARN_RECORDS;
   return recordsSeen >= threshold;
+}
+
+/**
+ * 摘要栏扫描状态文案（P1-1 从页面抽出，纯函数，便于单测）：
+ * - 已请求停止：「正在停止更新索引…」
+ * - 尚无进度：「正在更新索引…」
+ * - 写入阶段（APPLYING 且总数已知）：「正在更新索引「X」… 写入 a / b 项」
+ * - 枚举阶段：「正在索引「X」… 已发现 n 项」，达到规模阈值追加「（条目较多，可随时停止）」
+ */
+export function describeScanStatus(cancelRequested: boolean, progress: ScanProgress | null): string {
+  if (cancelRequested) {
+    return '正在停止更新索引…';
+  }
+  if (progress === null) {
+    return '正在更新索引…';
+  }
+  if (progress.phase === ScanPhase.APPLYING && progress.applyTotal > 0) {
+    return '正在更新索引「' + progress.rootName + '」… 写入 ' + formatNumber(progress.applied) + ' / ' +
+      formatNumber(progress.applyTotal) + ' 项';
+  }
+  if (progress.rootName.length === 0) {
+    return '正在更新索引…';
+  }
+  const base: string = '正在索引「' + progress.rootName + '」… 已发现 ' + formatNumber(progress.filesSeen) + ' 项';
+  if (isLargeScan(progress.filesSeen)) {
+    return base + '（条目较多，可随时停止）';
+  }
+  return base;
 }
