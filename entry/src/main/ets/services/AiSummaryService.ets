@@ -691,6 +691,10 @@ export class AiSummaryService {
       readError = 'READ_FAILED';
     }
     if (readError.length > 0) {
+      if (readError === 'BINARY') {
+        // 二进制 / 非文本内容：标记 UNSUPPORTED（不计失败、不重试）
+        return await this.recordNonOk(item, existing, AiSummaryStatus.UNSUPPORTED, nowMs, bytes);
+      }
       const code: number = readError === 'DECODE_FAILED' ? AiSummaryError.DECODE_FAILED :
         AiSummaryError.READ_FAILED;
       return await this.recordFailure(item, existing, attempts, code, nowMs);

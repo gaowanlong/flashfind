@@ -37,6 +37,11 @@
     "requestPermissions": [
       {
         "name": "ohos.permission.FILE_ACCESS_PERSIST"
+      },
+      {
+        // 仅用于应用内下载 AI 模型文件（唯一联网模块 services/AiModelDownloader.ets）；
+        // 不申请其他权限，权限清单由 scripts/lint-sources.mjs 的 permission-whitelist 规则断言
+        "name": "ohos.permission.INTERNET"
       }
     ]
   }

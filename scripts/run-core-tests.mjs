@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -5897,13 +5898,20 @@ const AI = {
   CHK: core('AiSummaryChunker.js'),
   PR: core('AiSummaryPrompt.js'),
   VAL: core('AiSummaryValidator.js'),
-  DIFF: core('AiSummaryDiff.js')
+  DIFF: core('AiSummaryDiff.js'),
+  SHA: core('Sha256.js'),
+  SAFE: core('SafePath.js'),
+  TXT: core('TextDecode.js'),
+  PKG: core('ModelPackage.js'),
+  DLP: core('AiDownloadPolicy.js')
 };
 const AI_STORE = require(path.join(OUT_SERVICES_DIR, 'AiSummaryStore.js'));
 const AI_PREFS = require(path.join(OUT_SERVICES_DIR, 'AiSummaryPrefs.js'));
 const AI_RESOLVER = require(path.join(OUT_SERVICES_DIR, 'AiBackendResolver.js'));
 const AI_SERVICE = require(path.join(OUT_SERVICES_DIR, 'AiSummaryService.js'));
 const AI_REG = require(path.join(OUT_SERVICES_DIR, 'AiModelRegistry.js'));
+const AI_INSTALLER = require(path.join(OUT_SERVICES_DIR, 'AiModelInstaller.js'));
+const AI_DOWNLOADER = require(path.join(OUT_SERVICES_DIR, 'AiModelDownloader.js'));
 
 function approx(actual, expected, eps = 1e-9, msg = '') {
   if (Math.abs(actual - expected) > eps) {
@@ -7903,6 +7911,13 @@ function mkSource(texts) {
         r.ok = false; r.error = 'READ_FAILED'; r.bytes = 0;
         return r;
       }
+      if (typeof t === 'object') {
+        // 新增：支持注入读取错误（如 { error: 'BINARY', bytes: 500 }）
+        r.ok = false;
+        r.error = t.error || 'READ_FAILED';
+        r.bytes = t.bytes !== undefined ? t.bytes : 0;
+        return r;
+      }
       r.ok = true; r.text = t; r.bytes = Buffer.byteLength(t, 'utf8');
       return r;
     }
@@ -8235,6 +8250,933 @@ test('AI 摘要服务：排除的索引位置不入队且已生成条目被删�
   ok(env.provider.unloadCalls >= 1);
   ok(env.port.unloadCalls >= 1);
   eq(env.svc.getStats().total, 0);
+});
+
+// ======================= M2：SHA-256 / 安全路径 / 文本解码 / 模型包 / 下载安装 =======================
+
+const SHA64_A = 'a'.repeat(64);
+const SHA64_B = 'b'.repeat(64);
+function pkgSha256(data) {
+  return crypto.createHash('sha256').update(Buffer.from(data)).digest('hex');
+}
+function pkgUtf8(s) {
+  return new Uint8Array(Buffer.from(s, 'utf8'));
+}
+
+test('SHA-256：标准向量、流式分块与十六进制格式校验', () => {
+  eq(AI.SHA.sha256Hex(AI.CODEC.utf8Encode('')), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  eq(AI.SHA.sha256TextHex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  eq(AI.SHA.sha256TextHex('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
+    '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
+  eq(AI.SHA.sha256TextHex('abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu'),
+    'cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1');
+  // 1,000,000 个 'a'，按 1000 字节分块 update
+  const big = new Uint8Array(1000);
+  big.fill(0x61);
+  const stream = new AI.SHA.Sha256Stream();
+  for (let i = 0; i < 1000; i++) {
+    stream.update(big);
+  }
+  eq(stream.digestHex(), 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0');
+  // 逐字节 update 与一次性一致
+  const abc = AI.CODEC.utf8Encode('abc');
+  const s1 = new AI.SHA.Sha256Stream();
+  for (let i = 0; i < abc.length; i++) {
+    s1.update(abc.subarray(i, i + 1));
+  }
+  eq(s1.digestHex(), AI.SHA.sha256Hex(abc));
+  // 恰好 55 / 56 / 63 / 64 字节的填充边界
+  for (const n of [55, 56, 63, 64, 65]) {
+    const buf = new Uint8Array(n);
+    for (let i = 0; i < n; i++) buf[i] = i & 0xff;
+    eq(AI.SHA.sha256Hex(buf), crypto.createHash('sha256').update(Buffer.from(buf)).digest('hex'), `n=${n}`);
+  }
+  eq(AI.SHA.isSha256Hex(SHA64_A), true);
+  eq(AI.SHA.isSha256Hex('A'.repeat(64)), false);
+  eq(AI.SHA.isSha256Hex('a'.repeat(63)), false);
+  eq(AI.SHA.isSha256Hex('g'.repeat(64)), false);
+});
+
+test('安全路径：相对路径 / 根拼接 / artifactId 与目录工具函数', () => {
+  const okPaths = ['a.txt', 'meta.0.bin', 'corrupt-1700000000-manifest.json', 'sub/dir/file.bin',
+    'a/b/c/d/e/f/g/h'];
+  for (const p of okPaths) eq(AI.SAFE.isSafeRelPath(p), true, p);
+  const badPaths = ['', '/abs', 'a/', 'a//b', '../x', 'a/../b', 'a\\b', 'c:x', 'a/./b', 'a\u0000b',
+    'a'.repeat(101), 'a/b/c/d/e/f/g/h/i', 'dir./x', 'trail /x', 'x'.repeat(161)];
+  for (const p of badPaths) eq(AI.SAFE.isSafeRelPath(p), false, JSON.stringify(p));
+  eq(AI.SAFE.joinUnderRoot('/root', 'a/b'), '/root/a/b');
+  eq(AI.SAFE.joinUnderRoot('/root/', 'a'), '/root/a');
+  eq(AI.SAFE.joinUnderRoot('/', 'a'), '/a');
+  eq(AI.SAFE.joinUnderRoot('', 'a'), null);
+  eq(AI.SAFE.joinUnderRoot('/root', '../a'), null);
+  eq(AI.SAFE.joinUnderRoot('/root', '/etc/passwd'), null);
+  eq(AI.SAFE.isSafeArtifactId('qwen2.5-1.5b-instruct@npu:9f1c2a7d'), true);
+  eq(AI.SAFE.isSafeArtifactId('m1@cpu:00000000'), true);
+  eq(AI.SAFE.isSafeArtifactId('a/b'), false);
+  eq(AI.SAFE.isSafeArtifactId('..'), false);
+  eq(AI.SAFE.isSafeArtifactId('.hidden'), false);
+  eq(AI.SAFE.isSafeArtifactId('a b'), false);
+  eq(AI.SAFE.isSafeArtifactId('a..b'), false);
+  eq(AI.SAFE.isSafeArtifactId(''), false);
+  eq(AI.SAFE.baseNameOf('/a/b/c.txt'), 'c.txt');
+  eq(AI.SAFE.baseNameOf('plain'), 'plain');
+  eq(AI.SAFE.parentDirOf('/a/b/c.txt'), '/a/b');
+  eq(AI.SAFE.parentDirOf('/a'), '/');
+  eq(AI.SAFE.parentDirOf('a'), '');
+  eq(AI.SAFE.trimDirSuffix('/a/b//'), '/a/b');
+});
+
+test('文本解码：UTF-8 / BOM / UTF-16 / 二进制嗅探 / 非法 UTF-8', () => {
+  // UTF-8 BOM
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf].concat(Array.from(Buffer.from('你好', 'utf8'))));
+  const d1 = AI.TXT.decodeText(bom);
+  eq(d1.ok, true); eq(d1.encoding, 'utf-8'); eq(d1.text, '你好'); eq(d1.bytes, bom.length);
+  // UTF-16LE / BE
+  const le = new Uint8Array([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00]);
+  const d2 = AI.TXT.decodeText(le);
+  eq(d2.ok, true); eq(d2.encoding, 'utf-16le'); eq(d2.text, 'hi');
+  const be = new Uint8Array([0xfe, 0xff, 0x00, 0x68, 0x00, 0x69]);
+  const d3 = AI.TXT.decodeText(be);
+  eq(d3.ok, true); eq(d3.encoding, 'utf-16be'); eq(d3.text, 'hi');
+  // 二进制：NUL 字节
+  const nul = new Uint8Array([0x61, 0x62, 0x00, 0x63]);
+  const d4 = AI.TXT.decodeText(nul);
+  eq(d4.ok, false); eq(d4.reason, 'BINARY');
+  // 二进制：高比例控制字符
+  const ctrl = new Uint8Array(100);
+  ctrl.fill(0x01);
+  eq(AI.TXT.decodeText(ctrl).reason, 'BINARY');
+  // 非法 UTF-8（孤立续字节 / 过长编码 / 代理区）
+  eq(AI.TXT.decodeText(new Uint8Array([0x80, 0x80, 0x80])).reason, 'DECODE_FAILED');
+  eq(AI.TXT.decodeText(new Uint8Array([0xc0, 0xaf])).reason, 'DECODE_FAILED');
+  eq(AI.TXT.decodeText(new Uint8Array([0xed, 0xa0, 0x80])).reason, 'DECODE_FAILED');
+  eq(AI.TXT.decodeText(new Uint8Array([0xf5, 0x80, 0x80, 0x80])).reason, 'DECODE_FAILED');
+  // 合法多字节（emoji 4 字节 + 中文）
+  const emoji = new Uint8Array(Buffer.from('😀中文', 'utf8'));
+  const d5 = AI.TXT.decodeText(emoji);
+  eq(d5.ok, true); eq(d5.text, '😀中文');
+  // 空与截断标记
+  const d6 = AI.TXT.decodeText(new Uint8Array(0), true);
+  eq(d6.ok, true); eq(d6.text, ''); eq(d6.truncated, true);
+  // UTF-16 控制字符比例过高 → BINARY
+  const junkArr = [0xff, 0xfe];
+  for (let i = 0; i < 20; i++) junkArr.push(0x01, 0x00);
+  eq(AI.TXT.decodeText(new Uint8Array(junkArr)).reason, 'BINARY');
+});
+
+function mkManifestJson(o = {}) {
+  const m = {
+    formatVersion: 1,
+    modelKey: 'm1',
+    variant: 'npu',
+    soc: 'kirin_x90',
+    engineMin: '1.2.0',
+    quant: 'W4A8',
+    files: [{ name: 'model.omc', bytes: 10, sha256: SHA64_A }]
+  };
+  return JSON.stringify(Object.assign(m, o));
+}
+
+test('模型包：manifest 解析（合法 / 缺字段 / 版本不符 / 空文件表 / 非法哈希）', () => {
+  const r = AI.PKG.parsePackageManifest(mkManifestJson());
+  eq(r.ok, true); eq(r.error, '');
+  eq(r.manifest.modelKey, 'm1'); eq(r.manifest.variant, 'npu');
+  eq(r.manifest.files.length, 1); eq(r.manifest.files[0].name, 'model.omc');
+  // 哈希统一小写
+  const up = AI.PKG.parsePackageManifest(mkManifestJson({ files: [{ name: 'a.bin', bytes: 5, sha256: 'A'.repeat(64) }] }));
+  eq(up.ok, true); eq(up.manifest.files[0].sha256, SHA64_A);
+  const bad = [
+    'not json',
+    JSON.stringify({}),
+    mkManifestJson({ formatVersion: 2 }),
+    mkManifestJson({ modelKey: '' }),
+    mkManifestJson({ variant: 'gpu' }),
+    mkManifestJson({ files: [] }),
+    mkManifestJson({ files: [{ name: 'a.bin', bytes: 0, sha256: SHA64_A }] }),
+    mkManifestJson({ files: [{ name: 'a.bin', bytes: 5, sha256: 'xyz' }] }),
+    mkManifestJson({ files: [{ name: 'a.bin', bytes: '5', sha256: SHA64_A }] }),
+    'null'
+  ];
+  for (const t of bad) {
+    const br = AI.PKG.parsePackageManifest(t);
+    eq(br.ok, false, t.slice(0, 40)); eq(br.error, 'MANIFEST_INVALID');
+  }
+});
+
+test('模型包：清单一致性 / 变体适用性 / artifactId 查找 / 侧车与文案', () => {
+  const variant = mkVariant(AI.BM.BackendId.NPU, { soc: 'kirin_x90', engineMin: '1.2.0', quant: 'W4A8', fileCount: 2  });
+  const entry = mkEntry({ modelKey: 'm1', variants: [variant] });
+  const baseFiles = [
+    { name: 'model.omc', bytes: 10, sha256: SHA64_A },
+    { name: 'weights.bin', bytes: 20, sha256: SHA64_B }
+  ];
+  const parsed = AI.PKG.parsePackageManifest(mkManifestJson({ files: baseFiles }));
+  eq(parsed.ok, true);
+  eq(AI.PKG.validatePackageManifest(parsed.manifest, entry, variant), '');
+  // 字段不匹配
+  const mm1 = AI.PKG.parsePackageManifest(mkManifestJson({ modelKey: 'other', files: baseFiles })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm1, entry, variant), 'MANIFEST_MISMATCH');
+  const mm2 = AI.PKG.parsePackageManifest(mkManifestJson({ variant: 'cpu', files: baseFiles })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm2, entry, variant), 'MANIFEST_MISMATCH');
+  const mm3 = AI.PKG.parsePackageManifest(mkManifestJson({ soc: 'other', files: baseFiles })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm3, entry, variant), 'MANIFEST_MISMATCH');
+  const mm4 = AI.PKG.parsePackageManifest(mkManifestJson({ engineMin: '9.9.9', files: baseFiles })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm4, entry, variant), 'MANIFEST_MISMATCH');
+  const mm5 = AI.PKG.parsePackageManifest(mkManifestJson({ quant: 'Q4', files: baseFiles })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm5, entry, variant), 'MANIFEST_MISMATCH');
+  // 条数不符
+  const mm6 = AI.PKG.parsePackageManifest(mkManifestJson({ files: [baseFiles[0]] })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm6, entry, variant), 'MANIFEST_MISMATCH');
+  // 不安全路径 / 重复 / 声明 manifest.json
+  const mm7 = AI.PKG.parsePackageManifest(mkManifestJson({ files: [
+    { name: '../evil.bin', bytes: 1, sha256: SHA64_A }, baseFiles[1]
+  ] })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm7, entry, variant), 'PACKAGE_UNSAFE_ENTRY');
+  const mm8 = AI.PKG.parsePackageManifest(mkManifestJson({ files: [
+    baseFiles[0], { name: 'model.omc', bytes: 20, sha256: SHA64_B }
+  ] })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm8, entry, variant), 'MANIFEST_MISMATCH');
+  const mm9 = AI.PKG.parsePackageManifest(mkManifestJson({ files: [
+    { name: 'manifest.json', bytes: 1, sha256: SHA64_A }, baseFiles[1]
+  ] })).manifest;
+  eq(AI.PKG.validatePackageManifest(mm9, entry, variant), 'MANIFEST_MISMATCH');
+  // 适用性
+  eq(AI.PKG.checkVariantApplicable(variant, 'kirin_x90', '1.3.0', false), '');
+  eq(AI.PKG.checkVariantApplicable(variant, 'kirin_x90', '1.2.0', false), '');
+  eq(AI.PKG.checkVariantApplicable(variant, 'kirin_x90', '1.1.0', false), 'ENGINE_TOO_OLD');
+  eq(AI.PKG.checkVariantApplicable(variant, 'kirin_9000', '1.3.0', false), 'SOC_MISMATCH');
+  eq(AI.PKG.checkVariantApplicable(variant, 'kirin_x90', '1.3.0', true), 'EMULATOR');
+  const cpuVar = mkVariant(AI.BM.BackendId.CPU, {});
+  eq(AI.PKG.checkVariantApplicable(cpuVar, 'anything', '', true), '');
+  // artifactId 查找
+  const id = AI.BM.makeArtifactId('m1', variant);
+  eq(AI.PKG.findVariantById(entry, id), variant);
+  eq(AI.PKG.findVariantById(entry, 'm1@npu:11111111'), null);
+  eq(AI.PKG.findVariantById(entry, '../x'), null);
+  eq(AI.PKG.findVariantById(null, id), null);
+  // 侧车往返
+  const meta = AI.PKG.artifactMetaFrom(entry, variant, id, '1.2.0', 12345);
+  const back = AI.PKG.parseArtifactMeta(AI.PKG.serializeArtifactMeta(meta));
+  eq(back.artifactId, id); eq(back.modelKey, 'm1'); eq(back.variant, 'npu'); eq(back.soc, 'kirin_x90');
+  eq(back.quant, 'W4A8'); eq(back.engineVersion, '1.2.0'); eq(back.installedAt, 12345);
+  eq(AI.PKG.parseArtifactMeta('bad json'), null);
+  eq(AI.PKG.parseArtifactMeta(JSON.stringify({ artifactId: 'a/b' })), null);
+  eq(AI.PKG.parseArtifactMeta(JSON.stringify({ artifactId: 'm1@cpu:00000000', modelKey: 'm1', variant: 'gpu' })), null);
+  eq(AI.PKG.isPackageArchive('x.CLMPKG'), true);
+  eq(AI.PKG.isPackageArchive('model.gguf'), false);
+  // 所有错误码都有非空文案
+  const codes = ['NOT_REGISTERED', 'NOT_VERIFIED', 'EMULATOR', 'SOC_MISMATCH', 'ENGINE_TOO_OLD',
+    'SIZE_MISMATCH', 'SHA_MISMATCH', 'MANIFEST_INVALID', 'MANIFEST_MISMATCH', 'PACKAGE_UNSAFE_ENTRY',
+    'MISSING_FILE', 'FILE_SIZE_MISMATCH', 'FILE_HASH_MISMATCH', 'UNZIP_FAILED', 'SPACE_INSUFFICIENT',
+    'ALREADY_INSTALLED', 'IO_FAILED', 'UNKNOWN'];
+  for (const c of codes) ok(AI.PKG.installErrorText(c).length > 0, c);
+});
+
+test('下载策略：节流 / 续传偏移 / Range 语义 / 空间 / URL 校验 / 文案', () => {
+  const th = new AI.DLP.ProgressThrottle();
+  eq(th.shouldEmit(0), true);
+  eq(th.shouldEmit(100), false);
+  eq(th.shouldEmit(249), false);
+  eq(th.shouldEmit(250), true);
+  eq(th.shouldEmit(300), false);
+  eq(th.shouldEmit(500), true);
+  th.reset();
+  eq(th.shouldEmit(500), true);
+  eq(AI.DLP.resumeOffset(0, 100), 0);
+  eq(AI.DLP.resumeOffset(50, 100), 50);
+  eq(AI.DLP.resumeOffset(100, 100), 0);
+  eq(AI.DLP.resumeOffset(150, 100), 0);
+  eq(AI.DLP.resumeOffset(50, 0), 50);
+  eq(AI.DLP.resumeOffset(-1, 100), 0);
+  eq(AI.DLP.resumeOffset(50.7, 100), 50);
+  eq(AI.DLP.rangeAction(200, 0), 'APPEND');
+  eq(AI.DLP.rangeAction(200, 50), 'RESTART');
+  eq(AI.DLP.rangeAction(206, 50), 'APPEND');
+  eq(AI.DLP.rangeAction(206, 0), 'APPEND');
+  eq(AI.DLP.rangeAction(416, 50), 'RESTART');
+  eq(AI.DLP.rangeAction(416, 0), 'FAIL');
+  eq(AI.DLP.rangeAction(404, 0), 'FAIL');
+  eq(AI.DLP.rangeAction(500, 50), 'FAIL');
+  eq(AI.DLP.rangeAction(0, 0), 'FAIL');
+  eq(AI.DLP.expectedFinalSize(100, 0, 50, 50), 100);
+  eq(AI.DLP.expectedFinalSize(0, 90, 0, 90), 90);
+  eq(AI.DLP.expectedFinalSize(0, 90, 50, 40), 90);
+  eq(AI.DLP.expectedFinalSize(0, 0, 50, 40), 90);
+  eq(AI.DLP.expectedFinalSize(0, 0, 0, 40), 40);
+  const margin = AI.L.AI_DOWNLOAD_SPACE_MARGIN_BYTES;
+  eq(AI.DLP.spaceEnough(-1, 100), true);
+  eq(AI.DLP.spaceEnough(margin + 1000, 1000), true);
+  eq(AI.DLP.spaceEnough(margin + 999, 1000), false);
+  eq(AI.DLP.spaceEnough(margin, 0), true);
+  eq(AI.DLP.spaceEnough(margin - 1, 0), false);
+  eq(AI.DLP.isSafeHttpsUrl('https://example.com/a.clmpkg'), true);
+  eq(AI.DLP.isSafeHttpsUrl('https://example.com/'), true);
+  eq(AI.DLP.isSafeHttpsUrl('http://example.com/a'), false);
+  eq(AI.DLP.isSafeHttpsUrl('https://'), false);
+  eq(AI.DLP.isSafeHttpsUrl('https:///x'), false);
+  eq(AI.DLP.isSafeHttpsUrl('https://user@host/x'), false);
+  eq(AI.DLP.isSafeHttpsUrl('https://host/a b'), false);
+  eq(AI.DLP.isSafeHttpsUrl('HTTPS://host/x'), false);
+  eq(AI.DLP.isSafeHttpsUrl('https://host/' + 'a'.repeat(520)), false);
+  for (const c of ['URL_UNSAFE', 'SOURCE_FAILED', 'NETWORK', 'CANCELLED', 'PAUSED', 'INSTALL_FAILED', 'BUSY', 'SHA_MISMATCH']) {
+    ok(AI.DLP.downloadErrorText(c).length > 0, c);
+  }
+  ok(AI.DLP.downloadErrorText('XYZ_UNKNOWN').length > 0);
+});
+
+// ---------- 内存端口：模型文件 IO / 假解包 / 假下载传输 ----------
+
+class FakeModelFs {
+  constructor() {
+    this.files = new Map();
+    this.dirs = new Set();
+    this.free = -1;
+    this.writes = 0;
+  }
+  _norm(p) {
+    let s = p.replace(/\/+/g, '/');
+    while (s.length > 1 && s.endsWith('/')) s = s.substring(0, s.length - 1);
+    return s;
+  }
+  _ensureParents(p) {
+    const parts = p.split('/');
+    let cur = '';
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur.length === 0 ? parts[i] : cur + '/' + parts[i];
+      if (cur.length > 0) this.dirs.add(cur);
+    }
+  }
+  _put(path, data) {
+    const k = this._norm(path);
+    this._ensureParents(k);
+    this.files.set(k, data.slice());
+  }
+  _mkdir(path) {
+    const k = this._norm(path);
+    this._ensureParents(k);
+    this.dirs.add(k);
+  }
+  _exists(path) {
+    const k = this._norm(path);
+    return this.files.has(k) || this.dirs.has(k);
+  }
+  async read(p) {
+    const b = this.files.get(this._norm(p));
+    return b === undefined ? null : b.slice();
+  }
+  async write(p, data) {
+    this._put(p, data);
+    this.writes++;
+  }
+  async append(p, data) {
+    const k = this._norm(p);
+    const cur = this.files.get(k);
+    if (cur === undefined) {
+      this._put(k, data);
+    } else {
+      const out = new Uint8Array(cur.length + data.length);
+      out.set(cur, 0);
+      out.set(data, cur.length);
+      this.files.set(k, out);
+    }
+    this.writes++;
+  }
+  async rename(from, to) {
+    const f = this._norm(from);
+    const t = this._norm(to);
+    if (this.files.has(f)) {
+      this.files.set(t, this.files.get(f));
+      this.files.delete(f);
+      this._ensureParents(t);
+      return;
+    }
+    if (this.dirs.has(f)) {
+      const oldDirs = Array.from(this.dirs).filter((d) => d === f || d.startsWith(f + '/'));
+      const oldFiles = Array.from(this.files.keys()).filter((k) => k.startsWith(f + '/'));
+      const movedFiles = oldFiles.map((k) => [k, t + k.substring(f.length), this.files.get(k)]);
+      for (const d of oldDirs) this.dirs.delete(d);
+      for (const k of oldFiles) this.files.delete(k);
+      for (const d of oldDirs) {
+        const nd = d === f ? t : t + d.substring(f.length);
+        this._ensureParents(nd);
+        this.dirs.add(nd);
+      }
+      for (const [oldK, nk, v] of movedFiles) {
+        this._ensureParents(nk);
+        this.files.set(nk, v);
+      }
+      return;
+    }
+    throw new Error('ENOENT:' + from);
+  }
+  async remove(p) {
+    const k = this._norm(p);
+    if (this.files.delete(k)) return;
+    this.dirs.delete(k);
+    for (const d of Array.from(this.dirs)) {
+      if (d.startsWith(k + '/')) this.dirs.delete(d);
+    }
+    for (const f of Array.from(this.files.keys())) {
+      if (f.startsWith(k + '/')) this.files.delete(f);
+    }
+  }
+  async mkdir(p) { this._mkdir(p); }
+  async list(dir) {
+    const k = this._norm(dir);
+    if (!this.dirs.has(k)) throw new Error('ENOENT:' + dir);
+    const out = new Set();
+    const prefix = k.length === 0 ? '' : k + '/';
+    for (const d of this.dirs) {
+      if (d !== k && d.startsWith(prefix)) {
+        const rest = d.substring(prefix.length);
+        if (rest.length > 0) out.add(rest.split('/')[0]);
+      }
+    }
+    for (const f of this.files.keys()) {
+      if (f.startsWith(prefix)) {
+        const rest = f.substring(prefix.length);
+        if (rest.length > 0) out.add(rest.split('/')[0]);
+      }
+    }
+    return Array.from(out);
+  }
+  async stat(p) {
+    const k = this._norm(p);
+    if (this.files.has(k)) return this.files.get(k).length;
+    if (this.dirs.has(k)) return 0;
+    return -1;
+  }
+  async freeBytes(dir) { void dir; return this.free; }
+  async sha256File(p) {
+    const b = this.files.get(this._norm(p));
+    if (b === undefined) throw new Error('ENOENT:' + p);
+    return crypto.createHash('sha256').update(Buffer.from(b)).digest('hex');
+  }
+  async copyFile(from, to) {
+    const b = this.files.get(this._norm(from));
+    if (b === undefined) throw new Error('ENOENT:' + from);
+    await this.write(to, b);
+  }
+}
+
+class FakeArchive {
+  constructor(fsFake) {
+    this.fsFake = fsFake;
+    this.entries = new Map();
+    this.throwOn = new Set();
+  }
+  async extract(zipPath, destDir) {
+    if (this.throwOn.has(zipPath)) throw new Error('UNZIP_FAILED');
+    const m = this.entries.get(zipPath);
+    if (m === undefined) throw new Error('NO_ARCHIVE');
+    for (const [rel, bytes] of m) {
+      await this.fsFake.write(destDir + '/' + rel, bytes);
+    }
+  }
+}
+
+function mkFakeRegistry(entries) {
+  return {
+    entries() { return entries; },
+    findVariant(artifactId) {
+      for (const e of entries) {
+        for (const v of e.variants) {
+          if (AI.BM.makeArtifactId(e.modelKey, v) === artifactId) return e;
+        }
+      }
+      return null;
+    },
+    findVariantByKey() { return null; }
+  };
+}
+
+function installCtx(o = {}) {
+  const c = new AI_INSTALLER.ModelInstallContext();
+  c.modelsDir = o.modelsDir || 'models';
+  c.soc = o.soc !== undefined ? o.soc : 'kirin_x90';
+  c.engineVersion = o.engineVersion !== undefined ? o.engineVersion : '1.2.0';
+  c.isEmulator = o.isEmulator === true;
+  c.nowMs = o.nowMs !== undefined ? o.nowMs : 1000;
+  c.force = o.force === true;
+  return c;
+}
+
+function makeInstallFixture(o = {}) {
+  const modelKey = o.modelKey || 'm1';
+  const isNpu = o.variant !== 'cpu';
+  const variantStr = o.variant || 'npu';
+  const soc = o.soc !== undefined ? o.soc : (isNpu ? 'kirin_x90' : '');
+  const engineMin = o.engineMin !== undefined ? o.engineMin : (isNpu ? '1.2.0' : '');
+  const quant = o.quant !== undefined ? o.quant : (isNpu ? 'W4A8' : 'Q4_K_M');
+  const files = o.files || [
+    { name: 'model.omc', bytes: pkgUtf8('OMC-DATA-1234567890') },
+    { name: 'weights.bin', bytes: pkgUtf8('WEIGHTS-DATA-XYZ') }
+  ];
+  const fsFake = new FakeModelFs();
+  const archive = new FakeArchive(fsFake);
+  const entries = new Map();
+  const manifestFiles = [];
+  for (const f of files) {
+    manifestFiles.push({ name: f.name, bytes: f.bytes.length, sha256: pkgSha256(f.bytes) });
+    entries.set(f.name, f.bytes.slice());
+  }
+  const zipBytes = new Uint8Array(o.pkgBytes || Buffer.from('PK-FAKE-ZIP:' + modelKey + ':' + variantStr + ':' + JSON.stringify(manifestFiles), 'utf8'));
+  const manifest = { formatVersion: 1, modelKey, variant: variantStr, soc, engineMin, quant, files: manifestFiles };
+  if (o.manifestOverride) Object.assign(manifest, o.manifestOverride);
+  if (o.omitManifest !== true) entries.set('manifest.json', pkgUtf8(JSON.stringify(manifest)));
+  if (o.extraEntries) {
+    for (const k of Object.keys(o.extraEntries)) {
+      const v = o.extraEntries[k];
+      entries.set(k, typeof v === 'string' ? pkgUtf8(v) : v);
+    }
+  }
+  const variantObj = mkVariant(isNpu ? AI.BM.BackendId.NPU : AI.BM.BackendId.CPU, {
+    soc, engineMin, quant,
+    bytes: o.variantBytes !== undefined ? o.variantBytes : zipBytes.length,
+    sha256: o.variantSha !== undefined ? o.variantSha : pkgSha256(zipBytes),
+    fileCount: o.fileCount !== undefined ? o.fileCount : manifestFiles.length,
+    verified: o.verified !== undefined ? o.verified : true,
+    sources: o.sources !== undefined ? o.sources : ['https://example.com/pkg.clmpkg']
+  });
+  const entry = mkEntry({ modelKey, variants: [variantObj] });
+  const artifactId = AI.BM.makeArtifactId(modelKey, variantObj);
+  const pkgPath = 'models/.downloading/' + artifactId + '.part';
+  fsFake._mkdir('models/.downloading');
+  if (o.withPart !== false) fsFake._put(pkgPath, zipBytes);
+  archive.entries.set(pkgPath, entries);
+  const registry = mkFakeRegistry([entry]);
+  const installer = new AI_INSTALLER.ModelInstaller(fsFake, archive, registry);
+  return {
+    fsFake, archive, entries, manifestFiles, zipBytes, manifest, entry, variant: variantObj,
+    artifactId, pkgPath, registry, installer
+  };
+}
+
+test('模型安装：.clmpkg 解包校验安装成功、写侧车、临时目录消失、列表可读', async () => {
+  const fx = makeInstallFixture();
+  const res = await fx.installer.install(fx.pkgPath, fx.artifactId, installCtx());
+  eq(res.ok, true); eq(res.error, ''); eq(res.artifactId, fx.artifactId);
+  const dir = 'models/' + fx.artifactId;
+  eq(fx.fsFake._exists(dir + '/model.omc'), true);
+  eq(fx.fsFake._exists(dir + '/weights.bin'), true);
+  eq(fx.fsFake._exists(dir + '/manifest.json'), true);
+  eq(fx.fsFake._exists(dir + '/install.json'), true);
+  eq(fx.fsFake._exists('models/.' + fx.artifactId + '.tmp'), false, '临时目录应已改名消失');
+  eq(await fx.installer.isInstalled(fx.artifactId, 'models'), true);
+  eq(await fx.installer.isInstalled('m1@npu:12345678', 'models'), false);
+  const list = await fx.installer.listInstalled('models');
+  eq(list.length, 1);
+  eq(list[0].artifactId, fx.artifactId);
+  eq(list[0].modelKey, 'm1'); eq(list[0].variant, 'npu'); eq(list[0].quant, 'W4A8');
+  eq(list[0].engineVersion, '1.2.0'); eq(list[0].installedAt, 1000);
+  // 已安装再装 → ALREADY_INSTALLED
+  const again = await fx.installer.install(fx.pkgPath, fx.artifactId, installCtx());
+  eq(again.ok, false); eq(again.error, 'ALREADY_INSTALLED');
+});
+
+test('模型安装：整包大小 / SHA / 未登记 / 未核验 / 适用性 / 空间不足均拒绝且不留痕迹', async () => {
+  const cases = [
+    { name: 'SIZE_MISMATCH', fx: makeInstallFixture({ variantBytes: 9 }), ctx: installCtx(), err: 'SIZE_MISMATCH' },
+    { name: 'SHA_MISMATCH', fx: makeInstallFixture({ variantSha: SHA64_B }), ctx: installCtx(), err: 'SHA_MISMATCH' },
+    { name: 'NOT_VERIFIED', fx: makeInstallFixture({ verified: false }), ctx: installCtx(), err: 'NOT_VERIFIED' },
+    { name: 'SOC_MISMATCH', fx: makeInstallFixture(), ctx: installCtx({ soc: 'kirin_9000' }), err: 'SOC_MISMATCH' },
+    { name: 'ENGINE_TOO_OLD', fx: makeInstallFixture(), ctx: installCtx({ engineVersion: '1.1.0' }), err: 'ENGINE_TOO_OLD' },
+    { name: 'EMULATOR', fx: makeInstallFixture(), ctx: installCtx({ isEmulator: true }), err: 'EMULATOR' },
+    { name: 'SPACE_INSUFFICIENT', fx: makeInstallFixture(), ctx: installCtx(), err: 'SPACE_INSUFFICIENT', space: 1000 }
+  ];
+  for (const c of cases) {
+    if (c.space !== undefined) c.fx.fsFake.free = c.space;
+    const r = await c.fx.installer.install(c.fx.pkgPath, c.fx.artifactId, c.ctx);
+    eq(r.ok, false, c.name); eq(r.error, c.err, c.name);
+    eq(c.fx.fsFake._exists('models/' + c.fx.artifactId), false, c.name + ' 不应留下安装目录');
+    eq(c.fx.fsFake._exists('models/.' + c.fx.artifactId + '.tmp'), false, c.name + ' 不应留下临时目录');
+  }
+  // 未登记 artifactId
+  const fx2 = makeInstallFixture();
+  const r1 = await fx2.installer.install(fx2.pkgPath, 'nope@npu:00000000', installCtx());
+  eq(r1.error, 'NOT_REGISTERED');
+  const r2 = await fx2.installer.install(fx2.pkgPath, '../evil', installCtx());
+  eq(r2.error, 'NOT_REGISTERED');
+});
+
+test('模型安装：包内容校验失败（清单不符/缺文件/大小/哈希/多余文件/解包失败/缺清单/越界条目）', async () => {
+  const expectFail = async (fx, err, label) => {
+    const r = await fx.installer.install(fx.pkgPath, fx.artifactId, installCtx());
+    eq(r.ok, false, label); eq(r.error, err, label);
+    eq(fx.fsFake._exists('models/' + fx.artifactId), false, label + ' 不应留下安装目录');
+    eq(fx.fsFake._exists('models/.' + fx.artifactId + '.tmp'), false, label + ' 不应留下临时目录');
+  };
+  await expectFail(makeInstallFixture({ manifestOverride: { modelKey: 'other' } }), 'MANIFEST_MISMATCH', '清单 modelKey');
+  await expectFail(makeInstallFixture({ manifestOverride: { quant: 'Q4' } }), 'MANIFEST_MISMATCH', '清单 quant');
+  await expectFail(makeInstallFixture({ fileCount: 3 }), 'MANIFEST_MISMATCH', '条数');
+  const fxMissing = makeInstallFixture();
+  fxMissing.archive.entries.get(fxMissing.pkgPath).delete('weights.bin');
+  await expectFail(fxMissing, 'MISSING_FILE', '缺文件');
+  const fxSize = makeInstallFixture();
+  fxSize.archive.entries.get(fxSize.pkgPath).set('weights.bin', pkgUtf8('WEIGHTS-DATA-XY'));
+  await expectFail(fxSize, 'FILE_SIZE_MISMATCH', '文件大小');
+  const fxHash = makeInstallFixture();
+  fxHash.archive.entries.get(fxHash.pkgPath).set('weights.bin', pkgUtf8('WEIGHTS-DATA-XY!'));
+  await expectFail(fxHash, 'FILE_HASH_MISMATCH', '文件哈希');
+  await expectFail(makeInstallFixture({ extraEntries: { 'evil.sh': 'rm -rf' } }), 'PACKAGE_UNSAFE_ENTRY', '多余文件');
+  await expectFail(makeInstallFixture({ omitManifest: true }), 'MANIFEST_INVALID', '缺清单');
+  await expectFail(makeInstallFixture({
+    files: [{ name: '../evil.bin', bytes: pkgUtf8('X') }],
+    manifestOverride: { files: [{ name: '../evil.bin', bytes: 1, sha256: pkgSha256(pkgUtf8('X')) }] },
+    fileCount: 1
+  }), 'PACKAGE_UNSAFE_ENTRY', '越界路径');
+  const fxUnzip = makeInstallFixture();
+  fxUnzip.archive.throwOn.add(fxUnzip.pkgPath);
+  await expectFail(fxUnzip, 'UNZIP_FAILED', '解包失败');
+});
+
+test('模型安装：单文件（GGUF）导入、覆盖重装、卸载与列表健壮性', async () => {
+  const gguf = pkgUtf8('GGUF-FAKE-MODEL-BYTES');
+  const variant = mkVariant(AI.BM.BackendId.CPU, {
+    quant: 'Q4_K_M', bytes: gguf.length, sha256: pkgSha256(gguf), fileCount: 1, verified: true,
+    sources: ['https://example.com/model.gguf']
+  });
+  const entry = mkEntry({ modelKey: 'm1', variants: [variant] });
+  const artifactId = AI.BM.makeArtifactId('m1', variant);
+  const fsFake = new FakeModelFs();
+  const archive = new FakeArchive(fsFake);
+  fsFake._mkdir('import');
+  fsFake._put('import/model.gguf', gguf);
+  const installer = new AI_INSTALLER.ModelInstaller(fsFake, archive, mkFakeRegistry([entry]));
+  const r1 = await installer.install('import/model.gguf', artifactId, installCtx({ nowMs: 1000 }));
+  eq(r1.ok, true);
+  const saved = await fsFake.read('models/' + artifactId + '/model.gguf');
+  eq(saved.length, gguf.length);
+  eq(Buffer.from(saved).toString('utf8'), 'GGUF-FAKE-MODEL-BYTES');
+  const meta1 = (await installer.listInstalled('models'))[0];
+  eq(meta1.variant, 'cpu'); eq(meta1.quant, 'Q4_K_M'); eq(meta1.installedAt, 1000);
+  // 非 force 不覆盖
+  const r2 = await installer.install('import/model.gguf', artifactId, installCtx({ nowMs: 2000 }));
+  eq(r2.error, 'ALREADY_INSTALLED');
+  // force 覆盖并刷新时间
+  const r3 = await installer.install('import/model.gguf', artifactId, installCtx({ nowMs: 2000, force: true }));
+  eq(r3.ok, true);
+  eq((await installer.listInstalled('models'))[0].installedAt, 2000);
+  // 列表容错：隐藏目录 / 无侧车目录 / 侧车 artifactId 不一致 均忽略
+  fsFake._mkdir('models/.hidden');
+  fsFake._mkdir('models/junk');
+  fsFake._put('models/junk/a.txt', pkgUtf8('x'));
+  fsFake._mkdir('models/notme@cpu:00000000');
+  fsFake._put('models/notme@cpu:00000000/install.json', pkgUtf8(JSON.stringify({ artifactId: 'other@cpu:00000000', modelKey: 'm1', variant: 'cpu' })));
+  const list = await installer.listInstalled('models');
+  eq(list.length, 1); eq(list[0].artifactId, artifactId);
+  // 卸载与幂等
+  eq(await installer.uninstall(artifactId, 'models'), true);
+  eq(await installer.isInstalled(artifactId, 'models'), false);
+  eq((await installer.listInstalled('models')).length, 0);
+  eq(await installer.uninstall(artifactId, 'models'), true);
+  eq(await installer.uninstall('../evil', 'models'), false);
+});
+
+class FakeTransport {
+  constructor() {
+    this.plans = new Map();
+    this.calls = [];
+  }
+  plan(url, p) {
+    this.plans.set(url, Array.isArray(p) ? p.slice() : [p]);
+  }
+  async fetchRange(url, offset, onChunk, shouldCancel) {
+    this.calls.push({ url, offset });
+    const list = this.plans.get(url);
+    if (!list || list.length === 0) throw new Error('NO_PLAN:' + url);
+    const p = list.length > 1 ? list.shift() : list[0];
+    if (p.throwErr) throw new Error(p.throwErr);
+    if (p.status === 416 || p.status === 404 || p.status === 500) {
+      return { status: p.status, totalBytes: 0 };
+    }
+    let data = p.data;
+    if (p.corrupt) {
+      const copy = data.slice();
+      const at = p.status === 206 ? Math.min(offset, copy.length - 1) : 0;
+      copy[at] = (copy[at] + 1) & 0xff;
+      data = copy;
+    }
+    const from = p.status === 206 ? Math.min(offset, data.length) : 0;
+    const chunkSize = p.chunkSize || 16;
+    let chunks = 0;
+    for (let i = from; i < data.length; i += chunkSize) {
+      if (shouldCancel()) return { status: 0, totalBytes: 0 };
+      const piece = data.subarray(i, Math.min(data.length, i + chunkSize));
+      onChunk(piece);
+      chunks++;
+      if (p.afterChunk) p.afterChunk(chunks);
+      if (p.stopAfter !== undefined && chunks >= p.stopAfter) {
+        return { status: p.status === 200 ? 200 : 206, totalBytes: p.total !== undefined ? p.total : data.length };
+      }
+    }
+    return { status: p.status, totalBytes: p.total !== undefined ? p.total : data.length };
+  }
+}
+
+function makeDownloaderFixture(o = {}) {
+  const fx = makeInstallFixture(Object.assign({}, o, { withPart: false }));
+  const transport = new FakeTransport();
+  const clock = { t: 1000 };
+  const ctx = new AI_DOWNLOADER.DownloadContext();
+  ctx.modelsDir = 'models';
+  ctx.soc = o.ctxSoc !== undefined ? o.ctxSoc : 'kirin_x90';
+  ctx.engineVersion = o.ctxEngine !== undefined ? o.ctxEngine : '1.2.0';
+  ctx.isEmulator = o.ctxEmulator === true;
+  if (o.fixedNow !== undefined) {
+    ctx.now = () => o.fixedNow;
+  } else {
+    ctx.now = () => { clock.t += 1; return clock.t; };
+  }
+  const dl = new AI_DOWNLOADER.ModelDownloader(fx.registry, fx.fsFake, transport, fx.installer, ctx);
+  return Object.assign({}, fx, { transport, dl, ctx, clock });
+}
+
+test('模型下载：正常下载 → SHA 校验 → 安装就绪，进度含各阶段且 .part 清理', async () => {
+  const fx = makeDownloaderFixture();
+  const url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  const events = [];
+  fx.dl.onProgress((p) => events.push(p.state + ':' + p.downloadedBytes + '/' + p.totalBytes + ':' + p.error));
+  const res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true); eq(res.error, '');
+  eq(fx.transport.calls.length, 1); eq(fx.transport.calls[0].offset, 0); eq(fx.transport.calls[0].url, url);
+  eq(fx.fsFake._exists(fx.pkgPath), false, '.part 应被清理');
+  eq(fx.fsFake._exists('models/' + fx.artifactId + '/model.omc'), true);
+  eq(fx.fsFake._exists('models/' + fx.artifactId + '/install.json'), true);
+  const prog = fx.dl.getProgress(fx.artifactId);
+  eq(prog.state, 'done'); eq(prog.downloadedBytes, fx.zipBytes.length);
+  eq(prog.totalBytes, fx.variant.bytes); eq(prog.error, '');
+  eq(fx.dl.isActive(fx.artifactId), false);
+  ok(events.some((e) => e.startsWith('downloading:')), '应有下载中进度');
+  ok(events.some((e) => e.startsWith('verifying:' + fx.zipBytes.length + '/')), '应进入校验阶段');
+  ok(events.some((e) => e.startsWith('installing:')), '应进入安装阶段');
+  eq(events[events.length - 1], 'done:' + fx.zipBytes.length + '/' + fx.variant.bytes + ':');
+  // 再次下载 → 已安装
+  const again = await fx.dl.start(fx.artifactId);
+  eq(again.ok, false); eq(again.error, 'ALREADY_INSTALLED');
+  eq(fx.transport.calls.length, 1, '已安装不应再发起请求');
+});
+
+test('模型下载：进度回调节流（同一时间戳仅首条 DOWNLOADING 进度）', async () => {
+  const fx = makeDownloaderFixture({ fixedNow: 5000 });
+  const url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes, chunkSize: 4 });
+  let downloading = 0;
+  fx.dl.onProgress((p) => { if (p.state === 'downloading') downloading++; });
+  const res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  // 阶段起点两条（启动 + 本轮开始）+ 首块一条；其余块全部被节流（未节流会按 4 字节块产生数十条）
+  eq(downloading, 3, '固定时钟下分块进度只放行首条，仅保留阶段起点');
+});
+
+test('模型下载：断点续传（已有 .part 偏移继续 / 服务端忽略 Range 重下 / 416 重下 / 满额 .part 重下 / 跨源续传）', async () => {
+  // 1) 已有 80 字节，从 80 续传
+  let fx = makeDownloaderFixture();
+  fx.fsFake._put(fx.pkgPath, fx.zipBytes.subarray(0, 80));
+  let url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  let res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 1); eq(fx.transport.calls[0].offset, 80);
+
+  // 2) 服务端返回 200（忽略 Range）→ 删 .part 从 0 重下
+  fx = makeDownloaderFixture();
+  fx.fsFake._put(fx.pkgPath, fx.zipBytes.subarray(0, 80));
+  url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 200, data: fx.zipBytes });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[0].offset, 80); eq(fx.transport.calls[1].offset, 0);
+
+  // 3) 416 → 删 .part 从 0 重下成功
+  fx = makeDownloaderFixture();
+  fx.fsFake._put(fx.pkgPath, fx.zipBytes.subarray(0, 80));
+  url = fx.variant.sources[0];
+  fx.transport.plan(url, [{ status: 416, data: fx.zipBytes }, { status: 206, data: fx.zipBytes }]);
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[0].offset, 80); eq(fx.transport.calls[1].offset, 0);
+
+  // 4) .part 已达到完整大小 → 视为损坏，删除后从 0 重下
+  fx = makeDownloaderFixture();
+  fx.fsFake._put(fx.pkgPath, fx.zipBytes);
+  url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 1); eq(fx.transport.calls[0].offset, 0);
+
+  // 5) 源 1 中途断开（仅收到一部分）→ 源 2 从断点续传补齐
+  fx = makeDownloaderFixture({ sources: ['https://a.example.com/p.clmpkg', 'https://b.example.com/p.clmpkg'] });
+  fx.transport.plan('https://a.example.com/p.clmpkg', { status: 206, data: fx.zipBytes, stopAfter: 3 });
+  fx.transport.plan('https://b.example.com/p.clmpkg', { status: 206, data: fx.zipBytes });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[0].offset, 0);
+  eq(fx.transport.calls[1].url, 'https://b.example.com/p.clmpkg');
+  eq(fx.transport.calls[1].offset, 48, '源 2 应从源 1 已写入的 3 块 × 16 字节处续传');
+});
+
+test('模型下载：源回退（网络失败 / 校验失败换源、全失败、非 https 源拒绝）', async () => {
+  // 源 1 抛网络错误 → 源 2 成功
+  let fx = makeDownloaderFixture({ sources: ['https://a.example.com/p.clmpkg', 'https://b.example.com/p.clmpkg'] });
+  fx.transport.plan('https://a.example.com/p.clmpkg', { throwErr: 'NET_DOWN' });
+  fx.transport.plan('https://b.example.com/p.clmpkg', { status: 206, data: fx.zipBytes });
+  let res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[0].url, 'https://a.example.com/p.clmpkg');
+  eq(fx.transport.calls[1].url, 'https://b.example.com/p.clmpkg');
+  eq(fx.dl.getProgress(fx.artifactId).attempt, 2);
+
+  // 源 1 返回被篡改内容（SHA 不符，删除 .part）→ 源 2 成功
+  fx = makeDownloaderFixture({ sources: ['https://a.example.com/p.clmpkg', 'https://b.example.com/p.clmpkg'] });
+  fx.transport.plan('https://a.example.com/p.clmpkg', { status: 206, data: fx.zipBytes, corrupt: true });
+  fx.transport.plan('https://b.example.com/p.clmpkg', { status: 206, data: fx.zipBytes });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[1].offset, 0, '校验失败后应从头重下而不是续传坏文件');
+
+  // 全部源都失败 → SOURCE_FAILED，不留下安装目录
+  fx = makeDownloaderFixture({ sources: ['https://a.example.com/p.clmpkg'] });
+  fx.transport.plan('https://a.example.com/p.clmpkg', { throwErr: 'NET_DOWN' });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'SOURCE_FAILED');
+  eq(fx.dl.getProgress(fx.artifactId).state, 'failed');
+  eq(fx.fsFake._exists('models/' + fx.artifactId), false);
+
+  // 非 https / 带用户信息的源：不发起任何请求
+  fx = makeDownloaderFixture({ sources: ['https://user@host.example.com/p.clmpkg'] });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'URL_UNSAFE');
+  eq(fx.transport.calls.length, 0);
+
+  // 非 https 源在注册表层就被判为不可下载（isVariantDownloadable=false）
+  fx = makeDownloaderFixture({ sources: ['http://insecure.example.com/p.clmpkg'] });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'NOT_VERIFIED');
+  eq(fx.transport.calls.length, 0);
+});
+
+test('模型下载：暂停保留 .part 可续传、取消删除 .part、同变体并发拒绝', async () => {
+  // 暂停
+  let fx = makeDownloaderFixture();
+  let url = fx.variant.sources[0];
+  const id = fx.artifactId;
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes, chunkSize: 16, afterChunk: (n) => { if (n === 3) fx.dl.pause(id); } });
+  let res = await fx.dl.start(id);
+  eq(res.ok, false); eq(res.error, 'PAUSED');
+  eq(fx.dl.getProgress(id).state, 'paused');
+  eq(fx.fsFake._exists(fx.pkgPath), true);
+  const keptSize = (await fx.fsFake.stat(fx.pkgPath));
+  ok(keptSize > 0 && keptSize < fx.zipBytes.length, '保留部分字节: ' + keptSize);
+  eq(fx.dl.isActive(id), false);
+  // 继续（resume 等同 start，从保留偏移续传）
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  res = await fx.dl.resume(id);
+  eq(res.ok, true);
+  eq(fx.transport.calls.length, 2);
+  eq(fx.transport.calls[1].offset, keptSize);
+
+  // 取消
+  fx = makeDownloaderFixture();
+  url = fx.variant.sources[0];
+  const id2 = fx.artifactId;
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes, chunkSize: 16, afterChunk: (n) => { if (n === 2) { fx.dl.cancel(id2); } } });
+  res = await fx.dl.start(id2);
+  eq(res.ok, false); eq(res.error, 'CANCELLED');
+  eq(fx.dl.getProgress(id2).state, 'cancelled');
+  eq(fx.fsFake._exists(fx.pkgPath), false, '取消后 .part 应删除');
+  eq(fx.fsFake._exists('models/' + id2), false);
+
+  // 非活动状态取消：清理残留 .part 并标记取消
+  fx = makeDownloaderFixture();
+  fx.fsFake._put(fx.pkgPath, fx.zipBytes.subarray(0, 32));
+  await fx.dl.cancel(fx.artifactId);
+  eq(fx.fsFake._exists(fx.pkgPath), false);
+  eq(fx.dl.getProgress(fx.artifactId).state, 'cancelled');
+
+  // 并发：同一变体同时 start 第二次立即 BUSY
+  fx = makeDownloaderFixture();
+  url = fx.variant.sources[0];
+  const id3 = fx.artifactId;
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  const p1 = fx.dl.start(id3);
+  const r2 = await fx.dl.start(id3);
+  eq(r2.ok, false); eq(r2.error, 'BUSY');
+  const r1 = await p1;
+  eq(r1.ok, true);
+  eq(fx.transport.calls.length, 1);
+});
+
+test('模型下载：安装失败不换源、磁盘不足 / 未核验 / 未登记 / 不适用均前置拒绝', async () => {
+  // 整包校验通过但安装失败（清单 modelKey 不符）→ 直接失败，不尝试第二个源
+  let fx = makeDownloaderFixture({
+    sources: ['https://a.example.com/p.clmpkg', 'https://b.example.com/p.clmpkg'],
+    manifestOverride: { modelKey: 'other' }
+  });
+  fx.transport.plan('https://a.example.com/p.clmpkg', { status: 206, data: fx.zipBytes });
+  fx.transport.plan('https://b.example.com/p.clmpkg', { status: 206, data: fx.zipBytes });
+  let res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'MANIFEST_MISMATCH');
+  eq(fx.transport.calls.length, 1, '安装失败属包内容问题，不换源');
+  eq(fx.fsFake._exists(fx.pkgPath), false, '安装失败后删除 .part');
+  eq(fx.fsFake._exists('models/' + fx.artifactId), false);
+  eq(fx.dl.getProgress(fx.artifactId).state, 'failed');
+
+  // 磁盘不足
+  fx = makeDownloaderFixture();
+  fx.fsFake.free = 100;
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'SPACE_INSUFFICIENT');
+  eq(fx.transport.calls.length, 0);
+
+  // 未核验
+  fx = makeDownloaderFixture({ verified: false });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'NOT_VERIFIED');
+  eq(fx.transport.calls.length, 0);
+
+  // 未登记
+  fx = makeDownloaderFixture();
+  res = await fx.dl.start('nope@npu:00000000');
+  eq(res.ok, false); eq(res.error, 'NOT_REGISTERED');
+  res = await fx.dl.start('../evil');
+  eq(res.ok, false); eq(res.error, 'NOT_REGISTERED');
+
+  // 设备不适用（SoC 不匹配）
+  fx = makeDownloaderFixture({ ctxSoc: 'kirin_9000' });
+  res = await fx.dl.start(fx.artifactId);
+  eq(res.ok, false); eq(res.error, 'SOC_MISMATCH');
+  eq(fx.transport.calls.length, 0);
+
+  // 删除已安装变体
+  fx = makeDownloaderFixture();
+  const url = fx.variant.sources[0];
+  fx.transport.plan(url, { status: 206, data: fx.zipBytes });
+  eq((await fx.dl.start(fx.artifactId)).ok, true);
+  eq(await fx.dl.removeInstalled(fx.artifactId), true);
+  eq(fx.fsFake._exists('models/' + fx.artifactId), false);
+  eq(fx.dl.getProgress(fx.artifactId).state, 'idle');
+});
+
+test('AI 摘要服务：读取结果为二进制（BINARY）时记 UNSUPPORTED，不重试不调模型', async () => {
+  const env = await mkService({ texts: { '/r1/data.txt': { error: 'BINARY', bytes: 500 } } });
+  await env.svc.init();
+  await env.svc.refreshFromMainIndex([mkRoot('r1', '文档')], [aiRec('/r1/data.txt', 500, 1000)], []);
+  eq(await env.svc.processQueue(5), 1);
+  const doc = env.store.findByPath('/r1/data.txt');
+  ok(doc !== null);
+  eq(doc.status, AI.MODELS.AiSummaryStatus.UNSUPPORTED);
+  eq(doc.attempts, 0);
+  eq(doc.errorCode, AI.MODELS.AiSummaryError.NONE);
+  eq(env.port.genCalls, 0);
+  eq(env.svc.queueLength(), 0, 'UNSUPPORTED 不入重试队列');
 });
 
 // ---------- 输出 ----------

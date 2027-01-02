@@ -98,11 +98,28 @@ export class DownloadChunk {
 }
 
 export interface DownloadTransport {
-  /** Range 续传：offset 为已下载字节数；返回状态码 200/206 或 416 等 */
-  fetchRange(url: string, offset: number, onChunk: (chunk: Uint8Array) => void): Promise<DownloadChunk>;
+  /**
+   * Range 续传：offset 为已下载字节数；返回状态码 200/206 或 416 等。
+   * shouldCancel 为 true 时应尽快中止请求并返回（由调用方按暂停 / 取消处理），
+   * 不应在取消后继续回调 onChunk。
+   */
+  fetchRange(url: string, offset: number, onChunk: (chunk: Uint8Array) => void,
+    shouldCancel: () => boolean): Promise<DownloadChunk>;
 }
 
-/** 下载 / 导入共用的模型校验依赖：文件读写与解包（生产由 services 实现，单测可用内存实现） */
+/** 解包端口（.clmpkg 为 zip 容器；生产由 @kit.BasicServicesKit zlib 实现，单测用内存实现） */
+export interface ArchivePort {
+  extract(zipPath: string, destDir: string): Promise<void>;
+}
+
+/**
+ * 下载 / 导入共用的模型校验依赖：文件读写与解包（生产由 services 实现，单测可用内存实现）
+ * - sha256File：按块读取计算文件 SHA-256（64 位小写十六进制），大文件不整读进内存；
+ * - copyFile：大文件复制（不整读进内存）；
+ * - stat：文件返回字节数，目录返回 0，不存在返回 -1；
+ * - remove：文件或目录（递归）都可删除，不存在不报错；
+ * - freeBytes：目录所在分区可用空间（字节）；目录不存在时按最近存在上级判断，无法获取返回 -1。
+ */
 export interface ModelFileIoPort {
   read(path: string): Promise<Uint8Array | null>;
 
@@ -122,6 +139,10 @@ export interface ModelFileIoPort {
 
   /** 可用磁盘空间（字节）；无法获取时返回 -1 */
   freeBytes(dir: string): Promise<number>;
+
+  sha256File(path: string): Promise<string>;
+
+  copyFile(from: string, to: string): Promise<void>;
 }
 
 /** 模型仓库只读视图（Registry） */
