@@ -5878,6 +5878,2365 @@ test('Strings：共享文案常量完整性（非空、无首尾空白、无重�
   eq(STR_MOD.STR_CLIPBOARD_UNAVAILABLE, '复制失败：剪贴板不可用');
 });
 
+// ---------- AI 摘要：核心纯逻辑（M1，设计方案 v1.2） ----------
+const AI = {
+  L: core('AiSummaryLimits.js'),
+  BM: core('AiBackendModels.js'),
+  NPU: core('NpuPolicy.js'),
+  BP: core('BackendPolicy.js'),
+  PORT: core('SummaryModelPort.js'),
+  MODELS: core('AiSummaryModels.js'),
+  POL: core('AiSummaryPolicy.js'),
+  TOK: core('AiSummaryTokenizer.js'),
+  SCO: core('AiSummaryScorer.js'),
+  SIDX: core('AiSummarySearchIndex.js'),
+  CODEC: core('AiSummaryCodec.js'),
+  BKT: core('AiSummaryBuckets.js'),
+  WAL: core('AiSummaryWal.js'),
+  SCH: core('AiSummarySchema.js'),
+  CHK: core('AiSummaryChunker.js'),
+  PR: core('AiSummaryPrompt.js'),
+  VAL: core('AiSummaryValidator.js'),
+  DIFF: core('AiSummaryDiff.js')
+};
+const AI_STORE = require(path.join(OUT_SERVICES_DIR, 'AiSummaryStore.js'));
+const AI_PREFS = require(path.join(OUT_SERVICES_DIR, 'AiSummaryPrefs.js'));
+const AI_RESOLVER = require(path.join(OUT_SERVICES_DIR, 'AiBackendResolver.js'));
+const AI_SERVICE = require(path.join(OUT_SERVICES_DIR, 'AiSummaryService.js'));
+const AI_REG = require(path.join(OUT_SERVICES_DIR, 'AiModelRegistry.js'));
+
+function approx(actual, expected, eps = 1e-9, msg = '') {
+  if (Math.abs(actual - expected) > eps) {
+    throw new Error(`${msg} 期望约 ${expected}，实际 ${actual}`);
+  }
+}
+function aiSummary(oneLine, bullets, keywords, lang = 'zh') {
+  return new AI.MODELS.SummaryContent(oneLine, bullets || [], keywords || [], lang);
+}
+function aiDoc(o = {}) {
+  const d = new AI.MODELS.AiSummaryDoc();
+  d.path = o.path || '/r1/a.txt';
+  d.rootId = o.rootId || 'r1';
+  d.docId = o.docId !== undefined ? o.docId : 1;
+  d.size = o.size !== undefined ? o.size : 100;
+  d.mtimeMs = o.mtimeMs !== undefined ? o.mtimeMs : 1000;
+  d.status = o.status !== undefined ? o.status : AI.MODELS.AiSummaryStatus.OK;
+  d.generator = o.generator !== undefined ? o.generator : AI.MODELS.AiSummaryGenerator.MODEL;
+  d.stale = o.stale === true;
+  d.truncated = o.truncated === true;
+  d.summary = o.summary || aiSummary('本地文件搜索工具', ['支持快速检索'], ['搜索']);
+  d.evidence = o.evidence || [];
+  d.modelKey = o.modelKey || 'm1';
+  d.backend = o.backend || AI.BM.BackendId.NPU;
+  d.artifactId = o.artifactId || '';
+  d.promptVersion = o.promptVersion !== undefined ? o.promptVersion : AI.L.AI_PROMPT_VERSION;
+  d.policyVersion = o.policyVersion !== undefined ? o.policyVersion : AI.L.AI_POLICY_VERSION;
+  d.extractorVersion = o.extractorVersion !== undefined ? o.extractorVersion : AI.L.AI_EXTRACTOR_VERSION;
+  d.fingerprint = o.fingerprint || 'fp';
+  d.errorCode = o.errorCode || 0;
+  d.attempts = o.attempts || 0;
+  d.updatedAt = o.updatedAt || 0;
+  return d;
+}
+
+// ======================= NpuPolicy / BackendPolicy =======================
+
+test('NPU 策略：HMS_HiAI_GetVersion 解析（有/无 NPU、补零与非法串）', () => {
+  // 第二段按三位补零后取首位 X1：仅当 X1 ≠ 0 才支持 NPU（1.100 → 100 支持；1.1 → 001 不支持）
+  const a = AI.NPU.parseHiAiVersion('hiaiversion 1.100.0.0');
+  ok(a !== null);
+  eq(a.api, 1); eq(a.npuCode, 100); eq(a.npuSupported, true); eq(a.featureCode, 0); eq(a.patchCode, 0);
+  eq(a.raw, 'hiaiversion 1.100.0.0');
+  const one = AI.NPU.parseHiAiVersion('hiaiversion 1.1.0.0');
+  eq(one.npuCode, 1); eq(one.npuSupported, false, '1 → 001 → 首位 0，不支持 NPU');
+  const none = AI.NPU.parseHiAiVersion('  hiaiversion 1.0.3.2  ');
+  ok(none !== null);
+  eq(none.api, 1); eq(none.npuCode, 0); eq(none.npuSupported, false); eq(none.featureCode, 3); eq(none.patchCode, 2);
+  const full = AI.NPU.parseHiAiVersion('hiaiversion 2.100.5.6');
+  eq(full.api, 2); eq(full.npuCode, 100); eq(full.npuSupported, true); eq(full.featureCode, 5); eq(full.patchCode, 6);
+  const ten = AI.NPU.parseHiAiVersion('hiaiversion 1.10.0.0');
+  eq(ten.npuCode, 10); eq(ten.npuSupported, false, '10 → 010 → 首位 0，不支持 NPU');
+  const nine = AI.NPU.parseHiAiVersion('hiaiversion 1.9.0.0');
+  eq(nine.npuCode, 9); eq(nine.npuSupported, false);
+  eq(AI.NPU.parseHiAiVersion('hiaiversion 1.000.0.0').npuSupported, false);
+  eq(AI.NPU.parseHiAiVersion('hiaiversion 1.1.0'), null, '缺一段 → null');
+  eq(AI.NPU.parseHiAiVersion('HIAIVERSION 1.1.0.0'), null, '前缀大小写敏感');
+  eq(AI.NPU.parseHiAiVersion('hiaiversion 1.1.0.0 x'), null);
+  eq(AI.NPU.parseHiAiVersion('1.1.0.0'), null);
+  eq(AI.NPU.parseHiAiVersion(''), null);
+  eq(AI.NPU.parseHiAiVersion(null), null);
+  eq(AI.NPU.parseHiAiVersion(123), null);
+});
+
+test('NPU 策略：版本比较（补零、非法段与长度不等）', () => {
+  eq(AI.NPU.compareVersion('1.2.0', '1.2.0'), 0);
+  eq(AI.NPU.compareVersion('1.2', '1.2.0'), 0);
+  eq(AI.NPU.compareVersion('1.2.1', '1.2.0'), 1);
+  eq(AI.NPU.compareVersion('1.2.0', '1.2.1'), -1);
+  eq(AI.NPU.compareVersion('1.10', '1.9'), 1, '按数值比较而非字典序');
+  eq(AI.NPU.compareVersion('2', '1.99.99'), 1);
+  eq(AI.NPU.compareVersion('', '1'), -1);
+  eq(AI.NPU.compareVersion('', ''), 0);
+  eq(AI.NPU.compareVersion('a.b', '0.0'), 0, '非法段按 0');
+  eq(AI.NPU.compareVersion('1.x.3', '1.0.3'), 0);
+  eq(AI.NPU.compareVersion(' 1.2.3 ', '1.2.3'), 0);
+  eq(AI.NPU.compareVersion('-1.0', '0.0'), 0);
+});
+
+test('NPU 策略：三层探测归并（L0 → L1 → L2 全分支）', () => {
+  const L0 = (o = {}) => {
+    const v = new AI.BM.NpuSystemInfo();
+    v.soc = o.soc !== undefined ? o.soc : 'kirin_x90';
+    v.cannVersion = o.cann !== undefined ? o.cann : 'hiaiversion 1.100.0.0';
+    v.systemVersion = o.sys !== undefined ? o.sys : 'HarmonyOS 6.0.0';
+    v.isEmulator = o.emulator === true;
+    return v;
+  };
+  const L1 = (o = {}) => {
+    const v = new AI.BM.NpuFrameworkInfo();
+    v.engineLoadable = o.loadable !== undefined ? o.loadable : true;
+    v.abiOk = o.abi !== undefined ? o.abi : true;
+    v.engineVersion = o.ver !== undefined ? o.ver : '1.2.0';
+    v.engineMin = o.min !== undefined ? o.min : '1.2.0';
+    return v;
+  };
+  const L2 = (o = {}) => {
+    const v = new AI.BM.NpuSelfTestInfo();
+    v.ran = o.ran !== undefined ? o.ran : true;
+    v.ok = o.ok === true;
+    v.reason = o.reason || '';
+    return v;
+  };
+  eq(AI.NPU.classifyNpu(null, L1(), L2({ ok: true })).reason, 'UNKNOWN');
+  eq(AI.NPU.classifyNpu(null, L1(), L2({ ok: true })).available, false);
+  eq(AI.NPU.classifyNpu(L0({ emulator: true }), L1(), L2({ ok: true })).reason, 'EMULATOR');
+  eq(AI.NPU.classifyNpu(L0({ soc: '' }), L1(), L2({ ok: true })).reason, 'NO_NPU_SOC');
+  eq(AI.NPU.classifyNpu(L0({ soc: 'unknown' }), L1(), L2({ ok: true })).reason, 'NO_NPU_SOC');
+  eq(AI.NPU.classifyNpu(L0({ cann: 'garbage' }), L1(), L2({ ok: true })).reason, 'CANN_NO_NPU');
+  eq(AI.NPU.classifyNpu(L0({ cann: 'hiaiversion 1.0.3.0' }), L1(), L2({ ok: true })).reason, 'CANN_NO_NPU');
+  eq(AI.NPU.classifyNpu(L0({ cann: 'hiaiversion 0.100.0.0' }), L1(), L2({ ok: true })).reason, 'CANN_TOO_OLD');
+  eq(AI.NPU.classifyNpu(L0(), null, null).reason, 'ENGINE_LOAD_FAILED');
+  eq(AI.NPU.classifyNpu(L0(), L1({ loadable: false }), L2({ ok: true })).reason, 'ENGINE_LOAD_FAILED');
+  eq(AI.NPU.classifyNpu(L0(), L1({ loadable: false, abi: false }), L2({ ok: true })).reason, 'ENGINE_LOAD_FAILED',
+    'L1 先判断可加载再判断 ABI');
+  eq(AI.NPU.classifyNpu(L0(), L1({ abi: false }), L2({ ok: true })).reason, 'ENGINE_ABI_MISMATCH');
+  eq(AI.NPU.classifyNpu(L0(), L1({ ver: '1.1.9' }), L2({ ok: true })).reason, 'ENGINE_TOO_OLD');
+  eq(AI.NPU.classifyNpu(L0(), L1({ ver: '1.2', min: '1.2.0' }), L2({ ok: true })).available, true, '1.2 == 1.2.0');
+  eq(AI.NPU.classifyNpu(L0(), L1({ ver: '', min: '' }), L2({ ok: true })).available, true, '不设最低版本时跳过版本门槛');
+  eq(AI.NPU.classifyNpu(L0(), L1(), null).reason, 'SELF_TEST_FAILED');
+  eq(AI.NPU.classifyNpu(L0(), L1(), L2({ ran: false })).reason, 'SELF_TEST_FAILED');
+  eq(AI.NPU.classifyNpu(L0(), L1(), L2({ ran: true, ok: false, reason: 'NPU_OOM' })).reason, 'NPU_OOM');
+  eq(AI.NPU.classifyNpu(L0(), L1(), L2({ ran: true, ok: false, reason: 'WEIRD' })).reason, 'SELF_TEST_FAILED');
+  eq(AI.NPU.classifyNpu(L0(), L1(), L2({ ran: true, ok: false, reason: 'NPU_GENERATE_TIMEOUT' })).reason,
+    'SELF_TEST_FAILED', '运行期原因不透传为探测原因');
+  const good = AI.NPU.classifyNpu(L0({ cann: 'hiaiversion 2.100.1.2' }), L1({ ver: '1.3.0' }), L2({ ok: true }));
+  eq(good.available, true); eq(good.reason, 'OK');
+  eq(good.soc, 'kirin_x90'); eq(good.systemVersion, 'HarmonyOS 6.0.0');
+  eq(good.cannVersion, 'hiaiversion 2.100.1.2'); eq(good.engineVersion, '1.3.0');
+});
+
+test('NPU 策略：缓存重探判定（环境变化 / 24h TTL / 可用结果长期有效）', () => {
+  const TTL = AI.L.AI_NPU_PROBE_TTL_MS;
+  const P = (o = {}) => {
+    const p = new AI.BM.NpuProbeResult();
+    p.available = o.available !== undefined ? o.available : true;
+    p.reason = o.reason || (o.available === false ? 'NO_NPU_SOC' : 'OK');
+    p.soc = o.soc !== undefined ? o.soc : 'kirin_x90';
+    p.systemVersion = o.sys !== undefined ? o.sys : 'HarmonyOS 6.0.0';
+    p.engineVersion = o.ver !== undefined ? o.ver : '1.2.0';
+    p.probedAt = o.probedAt !== undefined ? o.probedAt : 1000;
+    return p;
+  };
+  eq(AI.NPU.needReprobe(null, 5000, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), true);
+  eq(AI.NPU.needReprobe(P(), 5000, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), false);
+  eq(AI.NPU.needReprobe(P(), 5000, 'kirin_9000', 'HarmonyOS 6.0.0', '1.2.0'), true, 'SoC 变化');
+  eq(AI.NPU.needReprobe(P(), 5000, 'kirin_x90', 'HarmonyOS 6.1.0', '1.2.0'), true, '系统版本变化');
+  eq(AI.NPU.needReprobe(P(), 5000, 'kirin_x90', 'HarmonyOS 6.0.0', '1.3.0'), true, '引擎版本变化');
+  eq(AI.NPU.needReprobe(P({ probedAt: 0 }), 999 * 24 * 3600 * 1000, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), false,
+    '可用结果环境不变时长期有效');
+  eq(AI.NPU.needReprobe(P({ available: false, probedAt: 1000 }), 1000 + TTL - 1, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), false);
+  eq(AI.NPU.needReprobe(P({ available: false, probedAt: 1000 }), 1000 + TTL, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), true);
+  eq(AI.NPU.needReprobe(P({ available: false, probedAt: 1000 }), 1000 + TTL + 1, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), true);
+  eq(AI.NPU.needReprobe(P(), NaN, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), true);
+  eq(AI.NPU.needReprobe(P(), -5, 'kirin_x90', 'HarmonyOS 6.0.0', '1.2.0'), true);
+});
+
+test('NPU 策略：原因文案与已知失败原因判定', () => {
+  const reasons = Object.values(AI.BM.NpuReason);
+  const texts = new Set();
+  for (const r of reasons) {
+    const t = AI.NPU.npuReasonText(r);
+    ok(typeof t === 'string' && t.length > 0, r + ' 文案非空');
+    texts.add(t);
+  }
+  eq(texts.size, reasons.length, '每个原因码对应独立文案');
+  eq(AI.NPU.npuReasonText(AI.BM.NpuReason.OK), 'NPU 可用');
+  eq(AI.NPU.npuReasonText(AI.BM.NpuReason.EMULATOR), '模拟器不支持 NPU 推理');
+  eq(AI.NPU.npuReasonText('NOT_A_REASON'), '未知原因');
+  for (const r of ['NPU_INIT_FAILED', 'NPU_OOM', 'NPU_ALLOC_FAILED', 'NPU_DEVICE_LOST', 'ENGINE_LOAD_FAILED',
+    'ENGINE_TOO_OLD', 'ENGINE_ABI_MISMATCH', 'SELF_TEST_FAILED']) {
+    eq(AI.NPU.isKnownNpuFailureReason(r), true, r);
+  }
+  for (const r of ['NPU_GENERATE_TIMEOUT', 'NPU_BUSY', 'NPU_THERMAL', 'CANN_NO_NPU', 'EMULATOR', '', 'UNKNOWN']) {
+    eq(AI.NPU.isKnownNpuFailureReason(r), false, r);
+  }
+});
+
+test('后端降级白名单：立即 / 计次 / 不降级 全表枚举', () => {
+  for (const c of AI.BP.IMMEDIATE_FALLBACK_CODES) {
+    eq(AI.BP.shouldFallback(c, 0, 0), true, '立即降级 ' + c);
+  }
+  for (const c of AI.BP.COUNTED_FALLBACK_CODES) {
+    eq(AI.BP.shouldFallback(c, 0, 0), false, c + ' 首次不降级');
+    eq(AI.BP.shouldFallback(c, 1, 1), false);
+    eq(AI.BP.shouldFallback(c, 2, 0), true, c + ' 连续 2 次');
+    eq(AI.BP.shouldFallback(c, 1, 3), true, c + ' 窗口 3 次');
+    eq(AI.BP.shouldFallback(c, NaN, NaN), false, '非法计数按 0');
+  }
+  for (const c of AI.BP.NEVER_FALLBACK_CODES) {
+    eq(AI.BP.shouldFallback(c, 9, 9), false, '不降级 ' + c);
+  }
+  eq(AI.BP.shouldFallback('', 9, 9), false);
+  eq(AI.BP.shouldFallback(null, 9, 9), false);
+  eq(AI.BP.shouldFallback('SOME_UNKNOWN', 9, 9), false);
+  eq(AI.BP.genTimeoutFor(AI.BM.BackendId.NPU, false), 30000);
+  eq(AI.BP.genTimeoutFor(AI.BM.BackendId.NPU, true), 15000);
+  eq(AI.BP.genTimeoutFor(AI.BM.BackendId.CPU, false), 60000);
+  eq(AI.BP.genTimeoutFor(AI.BM.BackendId.CPU, true), 30000);
+  eq(AI.BP.variantReasonText('NO_VARIANT_FOR_SOC'), '没有适用于本机芯片的 NPU 模型');
+  eq(AI.BP.variantReasonText('ENGINE_TOO_OLD'), '推理引擎版本低于模型要求');
+  eq(AI.BP.variantReasonText('NO_VARIANT'), '该模型没有对应后端的变体');
+  eq(AI.BP.variantReasonText('NOT_INSTALLED'), '尚未下载该变体');
+  eq(AI.BP.variantReasonText('OTHER'), 'OTHER');
+});
+
+test('变体解析：NPU 按 SoC / 引擎版本 / 已安装，CPU 仅看已安装', () => {
+  const entry = new AI.BM.ModelEntry();
+  entry.modelKey = 'm1';
+  const npu = new AI.BM.ModelVariant();
+  npu.variant = AI.BM.BackendId.NPU; npu.soc = 'kirin_x90'; npu.engineMin = '1.2.0'; npu.sha256 = 'aaaa1111aaaa1111';
+  const cpu = new AI.BM.ModelVariant();
+  cpu.variant = AI.BM.BackendId.CPU; cpu.sha256 = 'bbbb2222bbbb2222';
+  entry.variants = [npu, cpu];
+  const npuId = AI.BM.makeArtifactId('m1', npu);
+  const cpuId = AI.BM.makeArtifactId('m1', cpu);
+  eq(npuId, 'm1@npu:aaaa1111');
+  eq(cpuId, 'm1@cpu:bbbb2222');
+  const r1 = AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_x90', '1.2.0', [npuId]);
+  eq(r1.ok, true); eq(r1.artifactId, npuId); eq(r1.reason, '');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_x90', '1.3.0', [npuId]).ok, true);
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_x90', '1.1.9', [npuId]).reason, 'ENGINE_TOO_OLD');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_9000', '1.3.0', [npuId]).reason, 'NO_VARIANT_FOR_SOC');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, '', '1.3.0', [npuId]).reason, 'NO_VARIANT_FOR_SOC');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_x90', '1.2.0', []).reason, 'NOT_INSTALLED');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.NPU, 'kirin_x90', '1.2.0', null).reason, 'NOT_INSTALLED');
+  const rc = AI.BP.resolveVariant(entry, AI.BM.BackendId.CPU, 'kirin_x90', '1.2.0', [cpuId]);
+  eq(rc.ok, true); eq(rc.artifactId, cpuId);
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.CPU, 'anything', '0.0.1', [cpuId]).ok, true, 'CPU 变体与 SoC / 引擎无关');
+  eq(AI.BP.resolveVariant(entry, AI.BM.BackendId.CPU, 'kirin_x90', '1.2.0', []).reason, 'NOT_INSTALLED');
+  const noCpu = new AI.BM.ModelEntry();
+  noCpu.modelKey = 'm2'; noCpu.variants = [npu];
+  eq(AI.BP.resolveVariant(noCpu, AI.BM.BackendId.CPU, 'kirin_x90', '1.2.0', [npuId]).reason, 'NO_VARIANT');
+  const empty = new AI.BM.ModelEntry();
+  eq(AI.BP.resolveVariant(empty, AI.BM.BackendId.CPU, 'kirin_x90', '1.2.0', []).reason, 'NO_VARIANT');
+  eq(AI.BP.resolveVariant(null, AI.BM.BackendId.CPU, 'kirin_x90', '1.2.0', []).reason, 'NO_VARIANT');
+  // NPU 变体 engineMin 为空时不做版本限制
+  const npuNoMin = new AI.BM.ModelVariant();
+  npuNoMin.variant = AI.BM.BackendId.NPU; npuNoMin.soc = 'kirin_x90'; npuNoMin.sha256 = 'cccc3333cccc3333';
+  const e2 = new AI.BM.ModelEntry(); e2.modelKey = 'm3'; e2.variants = [npuNoMin];
+  eq(AI.BP.resolveVariant(e2, AI.BM.BackendId.NPU, 'kirin_x90', '0.0.1',
+    [AI.BM.makeArtifactId('m3', npuNoMin)]).ok, true);
+});
+
+// ======================= Prompt / Validator =======================
+
+test('摘要文本整理：裁剪 / 去重 / 空白折叠 / 语言归一 / 代理对保护', () => {
+  const long = '一'.repeat(70);
+  const c = AI.PR.trimSummary(aiSummary('  ' + long + '  ', ['a  b', 'a b', '', '   ', 'c', 'd', 'e', 'f', 'g'],
+    ['K', 'k', 'k2', 'k2'], 'ZH'));
+  eq(c.oneLine.length, 60);
+  eq(c.bullets.join('|'), 'a b|c|d|e|f', '空白折叠后去重并截到 5 条');
+  eq(c.keywords.join('|'), 'K|k2', '关键词大小写不敏感去重');
+  eq(c.lang, 'zh');
+  eq(AI.PR.normalizeLang('EN'), 'en');
+  eq(AI.PR.normalizeLang(' mixed '), 'mixed');
+  eq(AI.PR.normalizeLang('fr'), 'mixed');
+  eq(AI.PR.normalizeLang(''), 'mixed');
+  eq(AI.PR.collapseSpaces(' a\u3000 b\t\nc '), 'a b c');
+  eq(AI.PR.clipText('  abc  ', 10), 'abc');
+  eq(AI.PR.clipText('abcdef', 3), 'abc');
+  eq(AI.PR.clipText('abc', 0), '');
+  eq(AI.PR.clipText('abc', -1), '');
+  eq(AI.PR.clipText('abc😀', 4), 'abc', '不切半个代理对');
+  eq(AI.PR.clipText('abc😀', 5), 'abc😀');
+  const dup = AI.PR.trimSummary(aiSummary('标题', ['标题', '内容', '内容', '另一条'], ['标题']));
+  eq(dup.bullets.join('|'), '内容|另一条', '与 oneLine 重复的要点被丢弃');
+  const empty = AI.PR.trimSummary(aiSummary('   ', ['  '], ['  '], 'zh'));
+  eq(empty.oneLine, ''); eq(empty.bullets.length, 0); eq(empty.keywords.length, 0);
+  const kwMax = AI.PR.trimSummary(aiSummary('x', [], ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9']));
+  eq(kwMax.keywords.length, 8, '关键词上限 8');
+});
+
+test('多块摘要确定性合并：要点截断与关键词按频次稳定排序', () => {
+  const p1 = aiSummary('第一行', ['要点一', '要点二'], ['甲', '乙'], 'zh');
+  const p2 = aiSummary('', ['要点三', '要点四', '要点五', '要点六'], ['乙', '丙'], 'en');
+  const m = AI.PR.mergeSummaries([p1, p2]);
+  eq(m.oneLine, '第一行', 'oneLine 取首个非空');
+  eq(m.bullets.join('|'), '要点一|要点二|要点三|要点四|要点五', '要点按顺序去重截到 5 条');
+  eq(m.keywords.join('|'), '乙|甲|丙', '出现 2 次的「乙」排最前，同频保持首次出现顺序');
+  eq(m.lang, 'zh', '非 mixed 语言取首个');
+  const same = AI.PR.mergeSummaries([]);
+  eq(same.oneLine, ''); eq(same.bullets.length, 0); eq(same.lang, 'mixed');
+  // 确定性：同输入同输出
+  deepEq(AI.PR.mergeSummaries([p1, p2]), AI.PR.mergeSummaries([p1, p2]));
+  // 提示词：分块提示含文件名与分段序号，不含目录路径（调用方只传 baseName）
+  const prompt = AI.PR.buildChunkPrompt('md', 'notes.md', 0, 3, '正文内容');
+  ok(prompt.indexOf('文件类型：md') >= 0);
+  ok(prompt.indexOf('文件名：notes.md') >= 0);
+  ok(prompt.indexOf('第 1/3 段') >= 0);
+  ok(prompt.indexOf('正文内容') >= 0);
+  ok(prompt.indexOf('严格的 JSON') >= 0);
+  const emptyPrompt = AI.PR.buildChunkPrompt('', '', 1, 2, 'x');
+  ok(emptyPrompt.indexOf('文件类型：(无)') >= 0 && emptyPrompt.indexOf('文件名：(未命名)') >= 0);
+  const reduce = AI.PR.buildReducePrompt([p1, p2]);
+  ok(reduce.indexOf('第 1 段摘要：一句话=第一行') >= 0);
+  ok(reduce.indexOf('甲、乙') >= 0);
+});
+
+test('模型输出解析：严格 JSON 契约（合法 / 代码块 / URL / 越权字段 / 类型错误）', () => {
+  const validJson = JSON.stringify({ oneLine: '概述', bullets: ['要点'], keywords: ['关键词'], lang: 'zh' });
+  const okRes = AI.VAL.parseSummaryOutput(validJson);
+  eq(okRes.ok, true); eq(okRes.error, ''); ok(okRes.content !== null);
+  eq(okRes.content.oneLine, '概述'); eq(okRes.content.bullets[0], '要点');
+  eq(okRes.content.keywords[0], '关键词'); eq(okRes.content.lang, 'zh');
+  eq(AI.VAL.parseSummaryOutput('```json\n' + validJson + '\n```').error, 'CODE_BLOCK');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: '见 https://example.com', bullets: [], keywords: [], lang: 'zh' })).error, 'URL');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'see www.a.b', bullets: [], keywords: [], lang: 'en' })).error, 'URL');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'x', bullets: [], keywords: [], lang: 'zh', extra: 1 })).error, 'EXTRA_FIELD');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'x', bullets: [], keywords: [] })).error, 'SCHEMA');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 1, bullets: [], keywords: [], lang: 'zh' })).error, 'SCHEMA');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'x', bullets: 'no', keywords: [], lang: 'zh' })).error, 'SCHEMA');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'x', bullets: [1], keywords: [], lang: 'zh' })).error, 'SCHEMA');
+  eq(AI.VAL.parseSummaryOutput(JSON.stringify({ oneLine: 'x', bullets: [], keywords: [2], lang: 'zh' })).error, 'SCHEMA');
+  eq(AI.VAL.parseSummaryOutput('not json').error, 'JSON');
+  eq(AI.VAL.parseSummaryOutput('[1,2]').error, 'NOT_OBJECT');
+  eq(AI.VAL.parseSummaryOutput('"str"').error, 'NOT_OBJECT');
+  eq(AI.VAL.parseSummaryOutput('').error, 'EMPTY');
+  eq(AI.VAL.parseSummaryOutput('   ').error, 'EMPTY');
+  eq(AI.VAL.parseSummaryOutput(null).error, 'EMPTY');
+  eq(AI.VAL.parseSummaryOutput(validJson + ' trailing').error, 'JSON');
+  eq(AI.VAL.parseSummaryOutput('{"oneLine":"x","bullets":[],"keywords":[],"lang":"zh"}').ok, true);
+});
+
+test('摘要校验：语言 / 数字 / 实体 / 关键词 / 要点逐条降级', () => {
+  const src = '项目采用本地索引方案，共处理 1,200 个文件，延迟降低 35%。工具名称为 FlashFind。';
+  const m = (oneLine, bullets, keywords, lang) => aiSummary(oneLine, bullets, keywords, lang || 'zh');
+  const good = AI.VAL.validateSummary(m('项目采用本地索引方案', ['共处理 1,200 个文件', '延迟降低 35%'],
+    ['本地索引', 'FlashFind'], 'en'), src);
+  eq(good.ok, true); ok(good.content !== null);
+  eq(good.droppedBullets, 0); eq(good.droppedKeywords, 0);
+  eq(good.content.bullets.length, 2); eq(good.content.keywords.length, 2);
+  eq(good.content.lang, 'mixed', '中英混合原文 + 模型标 en → 回落 mixed');
+  eq(AI.VAL.extractNumbers('共 1,200 个文件，降低 35%，增长 12.5%').join(','), '1200,35,12.5');
+  // 千分位与百分号归一后的数字被认为有依据
+  eq(AI.VAL.validateSummary(m('共处理 1200 个文件', ['延迟降低 35'], ['索引'] ), src).ok, true);
+  // 语言：中文原文必须输出中文 oneLine
+  eq(AI.VAL.validateSummary(m('Project uses local index', ['共处理 1,200 个文件'], ['索引']), src).error, 'LANG');
+  // 数字：oneLine 编造数字直接失败
+  const num = AI.VAL.validateSummary(m('延迟降低 50%', ['共处理 1,200 个文件'], ['索引']), src);
+  eq(num.ok, false); eq(num.error, 'NUMBER');
+  // 实体：编造 CamelCase / 全大写标识符直接失败
+  const ent = AI.VAL.validateSummary(m('项目采用 IndexEngine 方案', ['共处理 1,200 个文件'], ['索引']), src);
+  eq(ent.ok, false); eq(ent.error, 'ENTITY');
+  const ent2 = AI.VAL.validateSummary(m('项目采用 NPU 加速方案', ['共处理 1,200 个文件'], ['索引']), src);
+  eq(ent2.ok, false); eq(ent2.error, 'ENTITY');
+  // 关键词：未命中的丢弃，全部落空失败
+  const kwMiss = AI.VAL.validateSummary(m('项目采用本地索引方案', ['共处理 1,200 个文件'], ['不存在的词', '编造'], 'zh'), src);
+  eq(kwMiss.ok, false); eq(kwMiss.error, 'KEYWORDS_UNSUPPORTED'); eq(kwMiss.droppedKeywords, 2);
+  const kwPart = AI.VAL.validateSummary(m('项目采用本地索引方案', ['共处理 1,200 个文件'], ['索引', '不存在的词'], 'zh'), src);
+  eq(kwPart.ok, true); eq(kwPart.droppedKeywords, 1); deepEq(kwPart.content.keywords, ['索引']);
+  // 要点逐条丢弃：编造数字 / URL / 编造实体
+  const mixed = AI.VAL.validateSummary(m('项目采用本地索引方案', ['共处理 999 个文件', '延迟降低 35%', '参考 https://a.b', '采用 TensorFlow'],
+    ['索引'], 'zh'), src);
+  eq(mixed.ok, true); eq(mixed.droppedBullets, 3);
+  deepEq(mixed.content.bullets, ['延迟降低 35%']);
+  ok(mixed.reasons.indexOf('BULLET_NUMBER') >= 0 && mixed.reasons.indexOf('BULLET_URL') >= 0);
+  // 所有要点都不合格 → 失败
+  const noB = AI.VAL.validateSummary(m('项目采用本地索引方案', ['共处理 999 个文件'], ['索引'], 'zh'), src);
+  eq(noB.ok, false); eq(noB.error, 'NO_BULLETS');
+  // 空 oneLine → 失败
+  eq(AI.VAL.validateSummary(m('   ', ['共处理 1,200 个文件'], ['索引']), src).error, 'EMPTY_ONE_LINE');
+  // 纯中文原文：lang 强制 zh；纯英文原文：标 zh 回落 mixed
+  const zhOnly = AI.VAL.validateSummary(m('采用本地索引', ['处理文件数量较多'], ['索引'], 'en'), '采用本地索引处理文件数量较多');
+  eq(zhOnly.ok, true); eq(zhOnly.content.lang, 'zh');
+  const enOnly = AI.VAL.validateSummary(m('Local index used', ['Faster search'], ['index'], 'zh'), 'Local index used for faster search.');
+  eq(enOnly.ok, true); eq(enOnly.content.lang, 'mixed');
+  const enOk = AI.VAL.validateSummary(m('Local index used', ['Faster search'], ['index'], 'en'), 'Local index used for faster search.');
+  eq(enOk.ok, true); eq(enOk.content.lang, 'en');
+  ok(AI.VAL.extractEntities('「引号实体」与《书名》和 CamelCase 及 HTTP').length >= 4);
+});
+
+test('证据摘录：最长公共子串取证、无依据要点丢弃、证据上限与去重', () => {
+  const text = '闪搜支持本地文件搜索。索引默认保存在应用目录。摘要结果完全离线生成。';
+  const chunks = AI.CHK.chunkText(text).chunks;
+  eq(chunks.length, 1);
+  const res = AI.VAL.assembleEvidence(['支持本地文件搜索', '索引默认保存在应用目录', '凭空编造的要点'], chunks);
+  eq(res.keptBullets.length, 2); eq(res.dropped, 1); eq(res.evidence.length, 2);
+  for (const ev of res.evidence) {
+    ok(ev.quote.length > 0 && text.indexOf(ev.quote) >= 0, '证据必须是原文连续片段: ' + ev.quote);
+    eq(ev.chunkIndex, 0); eq(ev.start, 0); eq(ev.end, text.length);
+  }
+  ok(res.evidence[0].quote.indexOf('支持本地文件搜索') >= 0);
+  const capped = AI.VAL.assembleEvidence(['支持本地文件搜索', '索引默认保存在应用目录', '摘要结果完全离线生成'], chunks, 1);
+  eq(capped.keptBullets.length, 3); eq(capped.evidence.length, 1, '证据条数受上限限制但要点全部保留');
+  const dedup = AI.VAL.assembleEvidence(['支持本地文件', '支持本地文件搜索'], chunks);
+  eq(dedup.keptBullets.length, 2); eq(dedup.evidence.length, 1, '同一原句只保留一条证据');
+  // 短要点按全串匹配（不足 4 字时需要整串命中）
+  const short = AI.VAL.assembleEvidence(['闪搜', '不存在'], chunks);
+  eq(short.keptBullets.join('|'), '闪搜'); eq(short.dropped, 1);
+  eq(AI.VAL.assembleEvidence([], chunks).evidence.length, 0);
+  eq(AI.VAL.assembleEvidence(['支持本地文件搜索'], []).dropped, 1, '无原文块时全部丢弃');
+});
+
+test('抽取式降级：首句一句话、后续要点、高频关键词与语言判定', () => {
+  const text = '年度总结报告概述。本季度完成了索引优化工作。新增了摘要检索能力。性能提升了百分之三十。';
+  const s = AI.VAL.buildExtractiveSummary('report.txt', text);
+  eq(s.oneLine, '年度总结报告概述');
+  eq(s.bullets.join('|'), '本季度完成了索引优化工作|新增了摘要检索能力|性能提升了百分之三十');
+  ok(s.keywords.length > 0 && s.keywords.length <= 8);
+  ok(s.keywords.every((k) => text.indexOf(k) >= 0), '抽取式关键词必须来自原文');
+  eq(s.lang, 'zh');
+  const short = AI.VAL.buildExtractiveSummary('a.txt', '只有一句话');
+  eq(short.oneLine, '只有一句话');
+  eq(short.bullets.join('|'), '只有一句话', '单句文件保留一条要点，避免空摘要');
+  ok(short.keywords.length >= 1);
+  const en = AI.VAL.buildExtractiveSummary('a.txt', 'Alpha beta gamma. Delta epsilon zeta. Eta theta.');
+  ok(en.oneLine.indexOf('Alpha beta gamma') === 0, en.oneLine); eq(en.lang, 'en');
+  const enS = AI.VAL.buildExtractiveSummary('a.txt', 'Alpha beta gamma.\nDelta epsilon zeta.\nEta theta.');
+  eq(enS.oneLine, 'Alpha beta gamma'); eq(enS.lang, 'en');
+  const bulletCap = AI.VAL.buildExtractiveSummary('a.txt', '第一句。第二句话很长很长。第三句话也在这里。第四句话继续写。第五句话到来了。第六句话收尾了。');
+  ok(bulletCap.bullets.length <= 5);
+  const listText = '- 列表项一\n- 列表项二\n- 列表项三';
+  ok(AI.VAL.buildExtractiveSummary('x', listText).oneLine.indexOf('-') < 0, '列表符号被剥离');
+});
+
+// ======================= Tokenizer / Scorer / SearchIndex =======================
+
+test('AI 分词：CJK 二元组 / ASCII 词 / 单字与短词丢弃 / 查询去重', () => {
+  eq(AI.TOK.tokenize('闪搜FlashFind 2027年').join(','), '闪搜,flashfind,2027');
+  eq(AI.TOK.tokenize('A我').length, 0, '单字母与单汉字不产出 token');
+  eq(AI.TOK.tokenize('').length, 0);
+  eq(AI.TOK.tokenize('ab').join(','), 'ab');
+  eq(AI.TOK.tokenize('a1 b2').join(','), 'a1,b2', '字母数字混合长度 ≥2 的词整体保留');
+  eq(AI.TOK.tokenize('　全角\u3000空格，标点！').join(','), '全角,空格,标点', '全角空格归一为分隔符，全角标点剔除');
+  eq(AI.TOK.queryTokens('闪搜 闪搜 本地').join(','), '闪搜,本地', '去重并保持首次出现顺序');
+  eq(AI.TOK.queryTokens('a').length, 0);
+  eq(AI.TOK.hasSearchableToken('a'), false);
+  eq(AI.TOK.hasSearchableToken('我'), false);
+  eq(AI.TOK.hasSearchableToken('你好'), true);
+  eq(AI.TOK.tokenizeUnique('搜索 搜索 工具').join(','), '搜索,工具');
+  ok(AI.TOK.isCjkChar('中'.charCodeAt(0)) && !AI.TOK.isCjkChar('a'.charCodeAt(0)));
+  eq(AI.TOK.normalizeForMatch('ＡＢＣ'), 'abc', 'NFKC 全角转半角 + 小写');
+});
+
+test('摘要评分：字段权重 oneLine > keywords > bullets、AND 语义与命中字段', () => {
+  const counts = AI.SCO.countSummaryTokens('本地搜索工具', ['支持摘要'], ['搜索', '摘要']);
+  const tfSearch = counts.get('搜索');
+  eq(tfSearch.oneLine, 1); eq(tfSearch.keywords, 1); eq(tfSearch.bullets, 0);
+  const tfSummary = counts.get('摘要');
+  eq(tfSummary.oneLine, 0); eq(tfSummary.keywords, 1); eq(tfSummary.bullets, 1);
+  ok(!counts.has('工具外'), '未出现的 token 不在表中');
+  const noBullets = AI.SCO.countSummaryTokens('本地搜索工具', ['支持摘要'], ['搜索'], false);
+  eq(noBullets.has('摘要'), false, 'indexBullets=false 时不索引要点');
+  const tfOnly = new AI.SCO.FieldTf(1, 0, 0);
+  approx(AI.SCO.tokenScore(tfOnly), 3 * Math.log(2));
+  approx(AI.SCO.tokenScore(new AI.SCO.FieldTf(0, 1, 0)), 2.5 * Math.log(2));
+  approx(AI.SCO.tokenScore(new AI.SCO.FieldTf(0, 0, 1)), 2 * Math.log(2));
+  eq(AI.SCO.tokenScore(new AI.SCO.FieldTf(0, 0, 0)), 0);
+  approx(AI.SCO.tokenScore(tfSearch), 3 * Math.log(2) + 2.5 * Math.log(2));
+  // AND：所有查询 token 都必须命中
+  const perToken = new Map();
+  perToken.set('搜索', tfSearch);
+  const one = AI.SCO.scoreDoc(['搜索'], perToken);
+  eq(one.matched, true); approx(one.score, 3 * Math.log(2) + 2.5 * Math.log(2));
+  deepEq(one.matchedFields, ['oneLine', 'keywords']);
+  const miss = AI.SCO.scoreDoc(['搜索', '不存在'], perToken);
+  eq(miss.matched, false); eq(miss.score, 0); eq(miss.matchedFields.length, 0);
+  eq(AI.SCO.scoreDoc([], perToken).matched, false);
+  eq(AI.SCO.scoreDoc(['搜索'], new Map()).matched, false);
+  deepEq(AI.SCO.matchedFieldsFromTf(new AI.SCO.FieldTf(1, 0, 1)), ['oneLine', 'bullets']);
+  deepEq(AI.SCO.matchedFieldsOf(new AI.SCO.FieldTf(0, 1, 0)), ['keywords']);
+  // 稳定排序：分数降序 → mtime 降序 → path 升序
+  const mk = (id, score, mtime, path) => { const h = new AI.SCO.RankableHit(); h.docId = id; h.score = score; h.mtimeMs = mtime; h.path = path; return h; };
+  const sorted = AI.SCO.sortHits([mk(1, 1, 100, '/b'), mk(2, 1, 200, '/c'), mk(3, 2, 50, '/z'), mk(4, 1, 100, '/a')]);
+  eq(sorted.map((h) => h.docId).join(','), '3,2,4,1');
+});
+
+test('内存倒排索引：增删替换、AND 求交、排序与 limit', () => {
+  const idx = new AI.SIDX.AiSummarySearchIndex();
+  const d1 = aiDoc({ docId: 1, path: '/a.txt', mtimeMs: 100, summary: aiSummary('本地搜索工具', ['摘要功能'], ['搜索']) });
+  const d2 = aiDoc({ docId: 2, path: '/b.txt', mtimeMs: 200, summary: aiSummary('年度总结', ['本地搜索工具'], []) });
+  idx.add(d1); idx.add(d2);
+  eq(idx.size(), 2);
+  eq(idx.postingLength('搜索'), 2);
+  const hits = idx.search(['搜索'], 10);
+  eq(hits.length, 2); eq(hits[0].docId, 1, 'oneLine + keywords 命中得分高于仅 bullets');
+  ok(hits[0].score > hits[1].score);
+  deepEq(hits[0].matchedFields, ['oneLine', 'keywords']);
+  deepEq(hits[1].matchedFields, ['bullets']);
+  eq(idx.search(['搜索', '没有的词'], 10).length, 0, 'AND 求交');
+  eq(idx.search(['搜索'], 1).length, 1);
+  eq(idx.search([], 10).length, 0);
+  eq(idx.search(['搜索'], 0).length, 0);
+  // 替换同 path 新 docId：旧条目移除
+  const d3 = aiDoc({ docId: 3, path: '/b.txt', mtimeMs: 300, summary: aiSummary('全新内容', [], ['全新']) });
+  idx.add(d3);
+  eq(idx.size(), 2);
+  eq(idx.hasDocId(2), false); eq(idx.hasDocId(3), true);
+  eq(idx.postingLength('搜索'), 1);
+  ok(idx.get(3) !== null && idx.get(2) === null);
+  ok(idx.tokensOf(1) !== null && idx.tokensOf(2) === null);
+  // 删除
+  eq(idx.remove(1), true); eq(idx.remove(1), false);
+  eq(idx.postingLength('搜索'), 0); eq(idx.size(), 1);
+  idx.rebuild([d1, d2]);
+  eq(idx.size(), 2);
+  idx.clear();
+  eq(idx.size(), 0); eq(idx.search(['搜索'], 10).length, 0);
+});
+
+// ======================= Codec / Buckets / WAL / Schema / Chunker =======================
+
+test('二进制编解码：UTF-8 往返（含代理对）、FNV-1a、CRC32 与变长整数', () => {
+  const s = '你好 FlashFind 😀 é';
+  const bytes = AI.CODEC.utf8Encode(s);
+  eq(AI.CODEC.utf8Decode(bytes), s);
+  eq(AI.CODEC.utf8Decode(bytes, 0, 6), '你好');
+  eq(AI.CODEC.utf8Decode(new Uint8Array(0)), '');
+  eq(AI.CODEC.fnv1a32('a'), 0xe40c292c);
+  eq(AI.CODEC.fnv1a32('foobar'), 0xbf9cf968);
+  eq(AI.CODEC.fnv1a32(''), 0x811c9dc5);
+  eq(AI.CODEC.fnv1a32('闪搜'), AI.CODEC.fnv1a32('闪搜'));
+  ok(AI.CODEC.fnv1a32('闪搜') !== AI.CODEC.fnv1a32('闪索'));
+  eq(AI.CODEC.crc32(Buffer.from('123456789', 'ascii')), 0xcbf43926);
+  eq(AI.CODEC.crc32(new Uint8Array(0)), 0);
+  for (const v of [0, 1, 127, 128, 300, 16383, 16384, 1048576, 50000, 9007199254740991]) {
+    const enc = AI.CODEC.encodeVarint(v);
+    const dec = AI.CODEC.decodeVarint(enc, 0);
+    eq(dec.value, v, 'varint ' + v);
+    eq(dec.next, enc.length);
+  }
+  eq(AI.CODEC.encodeVarint(0).length, 1);
+  eq(AI.CODEC.encodeVarint(127).length, 1);
+  eq(AI.CODEC.encodeVarint(128).length, 2);
+  eq(AI.CODEC.encodeVarint(16384).length, 3);
+  let threw = false;
+  try { AI.CODEC.encodeVarint(-1); } catch (e) { threw = true; }
+  eq(threw, true, '负数 varint 抛错');
+  threw = false;
+  try { AI.CODEC.encodeVarint(NaN); } catch (e) { threw = true; }
+  eq(threw, true, 'NaN varint 抛错');
+});
+
+test('ByteWriter/ByteReader：字段往返与越界抛错', () => {
+  const w = new AI.CODEC.ByteWriter();
+  w.u8(255); w.u16(65535); w.u32(0xffffffff); w.varint(300);
+  w.str('文本'); w.bytesWithLength(new Uint8Array([1, 2, 3])); w.raw(new Uint8Array([9, 8]));
+  eq(w.length() > 0, true);
+  const r = new AI.CODEC.ByteReader(w.toUint8Array());
+  eq(r.u8(), 255); eq(r.u16(), 65535); eq(r.u32(), 0xffffffff); eq(r.varint(), 300);
+  eq(r.str(), '文本');
+  eq(Array.from(r.bytesWithLength()).join(','), '1,2,3');
+  eq(Array.from(r.raw(2)).join(','), '9,8');
+  eq(r.eof(), true); eq(r.remaining(), 0); eq(r.position(), w.length());
+  let code = '';
+  try { r.u8(); } catch (e) { code = e.message; }
+  eq(code, 'EOF');
+  const short = new AI.CODEC.ByteReader(new Uint8Array([1]));
+  code = '';
+  try { short.u32(); } catch (e) { code = e.message; }
+  eq(code, 'EOF');
+  // 声明长度超过剩余字节 → LENGTH_OVERFLOW
+  const bad = new AI.CODEC.ByteWriter();
+  bad.varint(50);
+  code = '';
+  try { new AI.CODEC.ByteReader(bad.toUint8Array()).bytesWithLength(); } catch (e) { code = e.message; }
+  eq(code, 'LENGTH_OVERFLOW');
+});
+
+test('桶文件编解码：记录往返、CRC 损坏 / 截断 / 魔数与类型校验', () => {
+  const rec1 = new AI.CODEC.BucketRecord(); rec1.kindFlags = 3; rec1.body = new Uint8Array([1, 2, 3, 4]);
+  const rec2 = new AI.CODEC.BucketRecord(); rec2.kindFlags = 0; rec2.body = new Uint8Array([9]);
+  const bytes = AI.CODEC.encodeBucket(AI.CODEC.KIND_META, 7, 2, [rec1, rec2]);
+  ok(bytes.length > AI.CODEC.BUCKET_HEADER_BYTES + AI.CODEC.BUCKET_TRAILER_BYTES);
+  const dec = AI.CODEC.decodeBucket(bytes);
+  eq(dec.ok, true); eq(dec.error, '');
+  eq(dec.kind, AI.CODEC.KIND_META); eq(dec.bucket, 7); eq(dec.generation, 2);
+  eq(dec.records.length, 2);
+  deepEq(Array.from(dec.records[0].body), [1, 2, 3, 4]);
+  eq(dec.records[0].kindFlags, 3);
+  // 空记录桶
+  const empty = AI.CODEC.decodeBucket(AI.CODEC.encodeBucket(AI.CODEC.KIND_DOCS, 0, 0, []));
+  eq(empty.ok, true); eq(empty.records.length, 0);
+  // 魔数
+  const badMagic = bytes.slice(); badMagic[0] = 0;
+  eq(AI.CODEC.decodeBucket(badMagic).error, 'MAGIC');
+  // 尾部 CRC 损坏
+  const badCrc = bytes.slice(); badCrc[badCrc.length - 1] ^= 0xff;
+  const crcRes = AI.CODEC.decodeBucket(badCrc);
+  eq(crcRes.ok, false); eq(crcRes.error, 'CRC');
+  // 截断
+  eq(AI.CODEC.decodeBucket(bytes.slice(0, bytes.length - 1)).ok, false);
+  eq(AI.CODEC.decodeBucket(bytes.slice(0, 3)).error, 'TOO_SHORT');
+  eq(AI.CODEC.decodeBucket(null).error, 'TOO_SHORT');
+  // 记录体被篡改 → CRC
+  const tampered = bytes.slice(); tampered[AI.CODEC.BUCKET_HEADER_BYTES + 4] ^= 0x01;
+  eq(AI.CODEC.decodeBucket(tampered).error, 'CRC');
+  // 非法 kind
+  const badKind = bytes.slice(); badKind[6] = 9;
+  // 重新计算 CRC 才进入 kind 校验
+  const bodyEnd = badKind.length - 4;
+  const w = new AI.CODEC.ByteWriter();
+  w.raw(badKind.slice(0, bodyEnd));
+  w.u32(AI.CODEC.crc32(badKind, 0, bodyEnd));
+  eq(AI.CODEC.decodeBucket(w.toUint8Array()).error, 'MALFORMED');
+});
+
+test('记录编解码：meta / docs / postings 往返与标志位', () => {
+  const doc = aiDoc({ docId: 42, path: '/r1/文档/notes.txt', rootId: 'root-9', size: 123456, mtimeMs: 1767225600000,
+    stale: true, truncated: true, generator: AI.MODELS.AiSummaryGenerator.EXTRACTIVE, backend: AI.BM.BackendId.CPU,
+    errorCode: 8, attempts: 2, updatedAt: 999, summary: aiSummary('一句话摘要', ['要点一', '要点二'], ['关键词一', '关键词二']),
+    evidence: [new AI.MODELS.EvidenceItem('原文证据句子', 0, 10, 20)] });
+  doc.fingerprint = '0123456789abcdef';
+  doc.promptVersion = 3; doc.policyVersion = 1; doc.extractorVersion = 2;
+  doc.latencyMs = 120; doc.tokensIn = 300; doc.tokensOut = 150;
+  eq(AI.BKT.flagsOfDoc(doc), AI.BKT.FLAG_STALE | AI.BKT.FLAG_EXTRACTIVE | AI.BKT.FLAG_TRUNCATED |
+    AI.BKT.FLAG_HAS_EVIDENCE | AI.BKT.FLAG_BACKEND_CPU);
+  eq(AI.BKT.flagsOfDoc(aiDoc()), 0, '默认 NPU 模型摘要无标志位');
+  const meta = AI.BKT.metaRecordFromDoc(doc, 3);
+  eq(meta.pathHash, AI.CODEC.fnv1a32(doc.path));
+  const metaDec = AI.BKT.decodeMetaRecord(AI.BKT.encodeMetaRecord(meta));
+  eq(metaDec.docId, 42); eq(metaDec.path, doc.path); eq(metaDec.rootId, 'root-9'); eq(metaDec.size, 123456);
+  eq(metaDec.mtimeMs, 1767225600000); eq(metaDec.flags, meta.flags); eq(metaDec.artifactIdIdx, 3);
+  eq(metaDec.promptVersion, 3); eq(metaDec.policyVersion, 1); eq(metaDec.extractorVersion, 2);
+  eq(metaDec.modelKey, 'm1', 'meta 记录必须持久化 modelKey（指纹组成部分，重启后判 stale 依赖它）');
+  eq(metaDec.fingerprint, '0123456789abcdef'); eq(metaDec.updatedAt, 999); eq(metaDec.errorCode, 8);
+  eq(metaDec.attempts, 2); eq(metaDec.latencyMs, 120); eq(metaDec.tokensIn, 300); eq(metaDec.tokensOut, 150);
+  // meta + docs 记录合成完整文档
+  const docRecBytes = AI.BKT.encodeDocRecord(doc.docId, doc.summary, doc.evidence);
+  const rec = AI.BKT.decodeDocRecord(docRecBytes);
+  eq(rec.docId, 42); eq(rec.summary.oneLine, '一句话摘要');
+  deepEq(rec.summary.bullets, ['要点一', '要点二']);
+  deepEq(rec.summary.keywords, ['关键词一', '关键词二']);
+  eq(rec.evidence.length, 1); eq(rec.evidence[0].quote, '原文证据句子'); eq(rec.evidence[0].start, 10);
+  const restored = AI.BKT.docFromRecords(metaDec, rec);
+  eq(restored.path, doc.path); eq(restored.status, doc.status);
+  eq(restored.stale, true); eq(restored.generator, AI.MODELS.AiSummaryGenerator.EXTRACTIVE);
+  eq(restored.truncated, true); eq(restored.backend, AI.BM.BackendId.CPU);
+  eq(restored.summary.oneLine, '一句话摘要'); eq(restored.evidence.length, 1);
+  eq(restored.modelKey, 'm1', 'meta + docs 还原后 modelKey 不丢失');
+  eq(restored.fingerprint, '0123456789abcdef'); eq(restored.attempts, 2); eq(restored.errorCode, 8);
+  // docs 记录缺失时仍能还原标量字段（正文为空）
+  const noRec = AI.BKT.docFromRecords(metaDec, null);
+  eq(noRec.summary.oneLine, ''); eq(noRec.path, doc.path);
+  // 尾随字节被拒绝
+  const trailing = new Uint8Array(docRecBytes.length + 1);
+  trailing.set(docRecBytes, 0);
+  let threw = false;
+  try { AI.BKT.decodeDocRecord(trailing); } catch (e) { threw = true; }
+  eq(threw, true, 'docs 记录尾随字节应抛错');
+  // postings 记录往返
+  const tf = new AI.SCO.FieldTf(2, 1, 3);
+  const pe = AI.BKT.postingEntryOf(42, 17, tf);
+  eq(pe.docId, 42); eq(pe.bucket, 17); eq(pe.oneLine, 2); eq(pe.keywords, 1); eq(pe.bullets, 3);
+  const pr = new AI.BKT.PostingsRecord(); pr.token = '搜索'; pr.entries = [pe];
+  const prDec = AI.BKT.decodePostingsRecord(AI.BKT.encodePostingsRecord(pr.token, pr.entries));
+  eq(prDec.token, '搜索'); eq(prDec.entries.length, 1);
+  eq(prDec.entries[0].docId, 42); eq(prDec.entries[0].bucket, 17);
+  eq(prDec.entries[0].tf().oneLine, 2); eq(prDec.entries[0].tf().keywords, 1); eq(prDec.entries[0].tf().bullets, 3);
+  // 分桶函数范围
+  for (const p of ['/a.txt', '/r1/中文路径/文档.md', '']) {
+    const b = AI.BKT.bucketOfPath(p);
+    ok(Number.isInteger(b) && b >= 0 && b < AI.L.AI_BUCKET_COUNT, 'bucket in range');
+    eq(AI.BKT.bucketOfPath(p), b);
+    eq(AI.BKT.bucketOfPath(p, 16) < 16, true, '支持自定义桶数');
+  }
+  eq(AI.BKT.bucketOfToken('搜索', 16) < 16, true);
+});
+
+test('倒排分片：高 docFreq 单 token 列表按记录上限切片并可无损拼回', () => {
+  // 小预算：强制切多片，逐片 ≤ maxBodyBytes，逐条字段无损
+  const N = 4000;
+  const entries = [];
+  for (let i = 0; i < N; i++) {
+    entries.push(AI.BKT.postingEntryOf(i + 1, i % 256, new AI.SCO.FieldTf(i % 3, i % 5, i % 7)));
+  }
+  const parts = AI.BKT.encodePostingsRecords('公共词', entries, 1024);
+  ok(parts.length > 1, '列表超预算时必须切片');
+  for (const p of parts) ok(p.length <= 1024, '每片长度不得超过预算，实际 ' + p.length);
+  const merged = new AI.BKT.PostingsRecord();
+  merged.token = '公共词';
+  for (const p of parts) {
+    const d = AI.BKT.decodePostingsRecord(p);
+    eq(d.token, '公共词');
+    AI.BKT.mergePostingsRecord(merged, d);
+  }
+  eq(merged.entries.length, N);
+  for (let i = 0; i < N; i++) {
+    eq(merged.entries[i].docId, i + 1, '拼接后按 docId 升序');
+    eq(merged.entries[i].bucket, i % 256);
+    eq(merged.entries[i].oneLine, i % 3);
+    eq(merged.entries[i].keywords, i % 5);
+    eq(merged.entries[i].bullets, i % 7);
+  }
+  // 默认 8 KiB 上限：5000 条列表切成多片，可全部放进倒排桶文件并解码
+  const big = [];
+  for (let i = 0; i < 5000; i++) {
+    big.push(AI.BKT.postingEntryOf(i + 1, i % 256, new AI.SCO.FieldTf(1, 1, 1)));
+  }
+  const bigParts = AI.BKT.encodePostingsRecords('公共', big);
+  ok(bigParts.length >= 2);
+  for (const p of bigParts) ok(p.length <= AI.L.AI_RECORD_MAX_BYTES, '默认分片不超过 AI_RECORD_MAX_BYTES');
+  const recs = bigParts.map((b) => { const r = new AI.CODEC.BucketRecord(); r.body = b; return r; });
+  const bucketBytes = AI.CODEC.encodeBucket(AI.CODEC.KIND_POSTINGS, 3, 1, recs);
+  const dec = AI.CODEC.decodeBucket(bucketBytes);
+  eq(dec.ok, true);
+  eq(dec.records.length, bigParts.length, '分片记录可写入桶文件并完整解码');
+  // 空列表仍产出 1 条空记录（保持旧行为）
+  eq(AI.BKT.encodePostingsRecords('空', []).length, 1);
+});
+
+test('WAL 编解码：五类操作往返与半条 / CRC 错误尾部判定', () => {
+  const doc = aiDoc({ docId: 7, path: '/r1/w.txt', errorCode: 0, summary: aiSummary('摘要', ['要点'], ['词']) });
+  const meta = AI.BKT.metaRecordFromDoc(doc, 1);
+  const rec = new AI.BKT.DocRecord(); rec.docId = 7; rec.summary = doc.summary; rec.evidence = doc.evidence;
+  const ops = [
+    AI.WAL.makeUpsertOp(1, meta, rec),
+    AI.WAL.makeMarkStaleOp(2, '/r1/w.txt', 'm1', 3, 1, 2),
+    AI.WAL.makeRenameOp(3, 7, '/r1/w.txt', '/r1/w2.txt'),
+    AI.WAL.makeMarkFailedOp(4, '/r1/w2.txt', 8, 2, 123456),
+    AI.WAL.makeDeleteOp(5, '/r1/w2.txt')
+  ];
+  eq(AI.WAL.walKindName(AI.WAL.WAL_UPSERT_DOC), 'UPSERT_DOC');
+  eq(AI.WAL.walKindName(AI.WAL.WAL_DELETE_DOC), 'DELETE_DOC');
+  eq(AI.WAL.walKindName(AI.WAL.WAL_RENAME), 'RENAME');
+  eq(AI.WAL.walKindName(AI.WAL.WAL_MARK_STALE), 'MARK_STALE');
+  eq(AI.WAL.walKindName(AI.WAL.WAL_MARK_FAILED), 'MARK_FAILED');
+  eq(AI.WAL.walKindName(99), 'UNKNOWN');
+  const bytes = AI.WAL.encodeWal(ops);
+  const dec = AI.WAL.decodeWal(bytes);
+  eq(dec.ops.length, 5); eq(dec.truncatedTail, false); eq(dec.error, ''); eq(dec.validBytes, bytes.length);
+  eq(dec.ops[0].seq, 1); eq(dec.ops[0].kind, AI.WAL.WAL_UPSERT_DOC);
+  eq(dec.ops[0].metaRec.path, '/r1/w.txt'); eq(dec.ops[0].docRec.summary.oneLine, '摘要');
+  eq(dec.ops[0].docRec.evidence.length, 0);
+  eq(dec.ops[1].path, '/r1/w.txt'); eq(dec.ops[1].promptVersion, 3); eq(dec.ops[1].policyVersion, 1);
+  eq(dec.ops[1].extractorVersion, 2); eq(dec.ops[1].modelKey, 'm1');
+  eq(dec.ops[2].docId, 7); eq(dec.ops[2].path, '/r1/w.txt'); eq(dec.ops[2].newPath, '/r1/w2.txt');
+  eq(dec.ops[3].errorCode, 8); eq(dec.ops[3].attempts, 2); eq(dec.ops[3].updatedAt, 123456);
+  eq(dec.ops[4].path, '/r1/w2.txt');
+  ok(AI.WAL.walRecordSize(ops[0]) === AI.WAL.encodeWalRecord(ops[0]).length);
+  // 半条记录（截断尾部）→ 只返回前缀
+  const cut = bytes.slice(0, bytes.length - 3);
+  const decCut = AI.WAL.decodeWal(cut);
+  eq(decCut.truncatedTail, true); eq(decCut.ops.length, 4);
+  eq(decCut.validBytes, AI.WAL.encodeWal(ops.slice(0, 4)).length);
+  // 仅剩 2 字节（不够头）→ 无操作
+  eq(AI.WAL.decodeWal(new Uint8Array([1, 2])).truncatedTail, true);
+  eq(AI.WAL.decodeWal(new Uint8Array([1, 2])).ops.length, 0);
+  // 尾部追加垃圾（声明长度超出剩余）→ 丢弃
+  const junk = new Uint8Array(bytes.length + 7);
+  junk.set(bytes, 0); junk[bytes.length] = 5; junk[bytes.length + 1] = 0;
+  const decJunk = AI.WAL.decodeWal(junk);
+  eq(decJunk.ops.length, 5); eq(decJunk.truncatedTail, true);
+  // 载荷 CRC 被破坏
+  const bad = bytes.slice(); bad[bad.length - 1] ^= 0xff;
+  const decBad = AI.WAL.decodeWal(bad);
+  eq(decBad.ops.length, 4); eq(decBad.truncatedTail, true); eq(decBad.error, 'CRC');
+  eq(AI.WAL.decodeWal(new Uint8Array(0)).ops.length, 0);
+  eq(AI.WAL.decodeWal(null).ops.length, 0);
+  // 非法 kind / 缺少载荷
+  let code = '';
+  try { AI.WAL.encodeWalRecord(new AI.WAL.WalOp()); } catch (e) { code = e.message; }
+  eq(code, 'WAL_KIND_INVALID');
+  code = '';
+  try { AI.WAL.encodeWalRecord({ seq: 1, kind: AI.WAL.WAL_UPSERT_DOC, metaRec: null, docRec: null }); } catch (e) { code = e.message; }
+  eq(code, 'WAL_UPSERT_INCOMPLETE');
+});
+
+test('Manifest：创建 / 序列化往返 / 版本与非法字段拒绝 / 桶数校验', () => {
+  ok(AI.SCH.isSupportedBucketCount(1) && AI.SCH.isSupportedBucketCount(256) && AI.SCH.isSupportedBucketCount(1024));
+  for (const n of [0, -1, 3, 255, 512 + 1, 2048, 1.5, NaN]) {
+    eq(AI.SCH.isSupportedBucketCount(n), false, '非法桶数 ' + n);
+  }
+  const m = AI.SCH.createManifest('m1', '1.2.0', 3, 1, 2);
+  eq(m.formatVersion, AI.L.AI_SUMMARY_FORMAT_VERSION);
+  eq(m.bucketCount, AI.L.AI_BUCKET_COUNT);
+  eq(m.modelKey, 'm1'); eq(m.engineId, AI.L.AI_ENGINE_ID); eq(m.engineVersion, '1.2.0');
+  eq(m.promptVersion, 3); eq(m.policyVersion, 1); eq(m.extractorVersion, 2);
+  eq(m.nextDocId, 1); eq(m.generation, 0);
+  const meta = new AI.BM.ArtifactMeta();
+  meta.artifactId = 'm1@npu:aaaa1111'; meta.variant = AI.BM.BackendId.NPU; meta.soc = 'kirin_x90';
+  const idx0 = AI.SCH.findOrAddArtifact(m, meta);
+  eq(idx0, 0); eq(AI.SCH.findOrAddArtifact(m, meta), 0, '重复登记返回同一索引');
+  eq(AI.SCH.artifactAt(m, 0).id, 'm1@npu:aaaa1111');
+  eq(AI.SCH.artifactAt(m, 0).variant, 'npu');
+  eq(AI.SCH.artifactAt(m, 0).soc, 'kirin_x90');
+  eq(AI.SCH.artifactAt(m, 5), null); eq(AI.SCH.artifactAt(m, -1), null);
+  eq(AI.SCH.findOrAddArtifact(m, meta), 0);
+  m.counts.total = 5; m.counts.ok = 4; m.counts.failed = 1; m.counts.stale = 2; m.counts.extractive = 1;
+  m.counts.truncated = 1; m.counts.postingsPersisted = false; m.walBytes = 123; m.walOps = 4; m.lastSeq = 9;
+  m.nextDocId = 6; m.generation = 3; m.compactedAt = 111; m.updatedAt = 222;
+  const text = AI.SCH.serializeManifest(m);
+  ok(text.length < 2048, 'manifest 应保持 <2KB，实际 ' + text.length);
+  const parsed = AI.SCH.parseManifest(text);
+  eq(parsed.ok, true); eq(parsed.error, '');
+  const pm = parsed.manifest;
+  eq(pm.modelKey, 'm1'); eq(pm.counts.total, 5); eq(pm.counts.ok, 4); eq(pm.counts.failed, 1);
+  eq(pm.counts.stale, 2); eq(pm.counts.extractive, 1); eq(pm.counts.truncated, 1);
+  eq(pm.counts.postingsPersisted, false); eq(pm.walBytes, 123); eq(pm.walOps, 4); eq(pm.lastSeq, 9);
+  eq(pm.nextDocId, 6); eq(pm.generation, 3); eq(pm.compactedAt, 111); eq(pm.updatedAt, 222);
+  eq(pm.artifacts.length, 1); eq(pm.artifacts[0].id, 'm1@npu:aaaa1111');
+  // 错误处理
+  eq(AI.SCH.parseManifest('{bad').error, 'MALFORMED');
+  eq(AI.SCH.parseManifest('null').error, 'MALFORMED');
+  eq(AI.SCH.parseManifest('[]').error, 'MALFORMED');
+  eq(AI.SCH.parseManifest('{}').error, 'MALFORMED');
+  eq(AI.SCH.parseManifest(JSON.stringify({ formatVersion: 99, bucketCount: 256, modelKey: 'm1', artifacts: [] })).error, 'VERSION');
+  eq(AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 3, modelKey: 'm1', artifacts: [] })).error, 'MALFORMED');
+  eq(AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 256, modelKey: 1, artifacts: [] })).error, 'MALFORMED');
+  eq(AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 256, modelKey: 'm1' })).error, 'MALFORMED');
+  eq(AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 256, modelKey: 'm1', artifacts: [{}] })).error, 'MALFORMED');
+  const minimal = AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 256, modelKey: 'm1', artifacts: [] }));
+  eq(minimal.ok, true);
+  eq(minimal.manifest.counts.total, 0); eq(minimal.manifest.nextDocId, 1);
+  eq(minimal.manifest.promptVersion, AI.L.AI_PROMPT_VERSION);
+  eq(minimal.manifest.engineId, AI.L.AI_ENGINE_ID);
+  const weirdCounts = AI.SCH.parseManifest(JSON.stringify({ formatVersion: 1, bucketCount: 256, modelKey: 'm1',
+    artifacts: [], counts: { total: -5, ok: 'x', postingsPersisted: true }, nextDocId: 0, generation: -1 }));
+  eq(weirdCounts.ok, true); eq(weirdCounts.manifest.counts.total, 0);
+  eq(weirdCounts.manifest.counts.ok, 0); eq(weirdCounts.manifest.nextDocId, 1);
+  eq(weirdCounts.manifest.counts.postingsPersisted, true);
+  // 产物登记上限 16
+  const many = AI.SCH.createManifest('m1');
+  for (let i = 0; i < 20; i++) {
+    const a = new AI.BM.ArtifactMeta(); a.artifactId = 'a' + i; a.variant = AI.BM.BackendId.CPU;
+    AI.SCH.findOrAddArtifact(many, a);
+  }
+  eq(many.artifacts.length, 16);
+  eq(AI.SCH.findOrAddArtifact(many, meta), 0, '超出上限返回 0 兜底');
+});
+
+test('分块器：块偏移与原文一致、短文本单块、超长截断取首尾块', () => {
+  eq(AI.CHK.estimateTokens(''), 0);
+  eq(AI.CHK.estimateTokens('中文'), 2);
+  eq(AI.CHK.estimateTokens('abcd'), 2);
+  eq(AI.CHK.chunkText('').chunks.length, 0);
+  const short = '这是一段很短的测试文本。';
+  const r1 = AI.CHK.chunkText(short);
+  eq(r1.chunks.length, 1); eq(r1.truncated, false);
+  eq(r1.chunks[0].text, short); eq(r1.chunks[0].start, 0); eq(r1.chunks[0].end, short.length);
+  eq(r1.chunks[0].index, 0); eq(r1.coveredChars, short.length); eq(r1.totalChars, short.length);
+  const long = '检索与摘要的段落内容。'.repeat(600);
+  const r2 = AI.CHK.chunkText(long);
+  ok(r2.chunks.length >= 2 && r2.chunks.length <= AI.L.AI_CHUNK_MAX_COUNT, '块数受上限约束: ' + r2.chunks.length);
+  eq(r2.truncated, true);
+  eq(r2.totalChars, long.length);
+  for (let i = 0; i < r2.chunks.length; i++) {
+    const c = r2.chunks[i];
+    eq(c.index, i);
+    eq(c.text, long.slice(c.start, c.end), '块文本等于原文区间');
+    ok(c.start < c.end);
+    if (i > 0) ok(c.start > r2.chunks[i - 1].start, '块起点递增');
+    ok(c.text.length > 0);
+  }
+  eq(r2.chunks[0].start, 0);
+  eq(r2.chunks[r2.chunks.length - 1].end, long.length, '超长文本保留结尾块');
+  ok(r2.coveredChars < long.length, '中间段落被抽样丢弃');
+  // 小目标 token：多段落文本切成多块且不超上限
+  const paras = [];
+  for (let i = 0; i < 30; i++) {
+    paras.push('第 ' + i + ' 段说明：这里是用于分块测试的句子，包含检索、索引与摘要相关内容。');
+  }
+  const doc = paras.join('\n\n');
+  const r3 = AI.CHK.chunkText(doc, 80, 5, 8);
+  ok(r3.chunks.length >= 2 && r3.chunks.length <= 5);
+  ok(r3.chunks.every((c) => doc.slice(c.start, c.end) === c.text));
+});
+
+// ======================= Policy / Diff =======================
+
+test('候选分类：目录 / 根状态 / 隐藏与临时 / 非白名单 / 排除 / 空文件 / 超大', () => {
+  const R = (p, isDir, size) => C.makeFileRecord(p, isDir, size, NOW, 'r1');
+  const matcher = new E.ExcludeMatcher([]);
+  eq(AI.POL.classifyCandidate(R('/r1/dir', true, 0), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.txt', false, 100), M.RootStatus.NEEDS_AUTH, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/.secret.txt', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/~$draft.txt', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/note.txt~', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.tmp', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.swp', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.part', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.crdownload', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/#temp#', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.classifyCandidate(R('/r1/photo.jpg', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.UNSUPPORTED);
+  eq(AI.POL.classifyCandidate(R('/r1/archive.zip', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.UNSUPPORTED);
+  eq(AI.POL.classifyCandidate(R('/r1/a.pdf', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.UNSUPPORTED);
+  eq(AI.POL.classifyCandidate(R('/r1/empty.txt', false, 0), M.RootStatus.READY, matcher), AI.POL.CandidateClass.EMPTY);
+  eq(AI.POL.classifyCandidate(R('/r1/big.txt', false, AI.L.AI_MAX_FILE_BYTES + 1), M.RootStatus.READY, matcher),
+    AI.POL.CandidateClass.TOO_LARGE);
+  eq(AI.POL.classifyCandidate(R('/r1/max.txt', false, AI.L.AI_MAX_FILE_BYTES), M.RootStatus.READY, matcher),
+    AI.POL.CandidateClass.CANDIDATE);
+  eq(AI.POL.classifyCandidate(R('/r1/a.txt', false, 1), M.RootStatus.READY, matcher), AI.POL.CandidateClass.CANDIDATE);
+  eq(AI.POL.classifyCandidate(R('/r1/README.MD', false, 100), M.RootStatus.READY, matcher), AI.POL.CandidateClass.CANDIDATE);
+  const excl = new E.ExcludeMatcher(['node_modules']);
+  eq(AI.POL.classifyCandidate(R('/r1/proj/node_modules/a.txt', false, 100), M.RootStatus.READY, excl),
+    AI.POL.CandidateClass.EXCLUDED);
+  eq(AI.POL.classifyCandidate(R('/r1/proj/src/a.txt', false, 100), M.RootStatus.READY, excl), AI.POL.CandidateClass.CANDIDATE);
+  eq(AI.POL.classifyCandidate(null, M.RootStatus.READY, matcher), AI.POL.CandidateClass.SKIPPED);
+  eq(AI.POL.isHiddenOrTempName(''), true);
+  eq(AI.POL.isHiddenOrTempName('a.txt'), false);
+  eq(AI.POL.isTextExtension('TXT'), true);
+  eq(AI.POL.isTextExtension('pdf'), false);
+  ok(AI.POL.candidateClassText(AI.POL.CandidateClass.CANDIDATE).length > 0);
+  ok(AI.POL.candidateClassText(AI.POL.CandidateClass.UNSUPPORTED).length > 0);
+});
+
+test('资源门控真值表：开关 / 模型 / 电量 / 温度 / 前后台 / 忙闲 / 条数上限 / 配额 / 手动直通', () => {
+  const mk = (o = {}) => {
+    const c = new AI.POL.GateContext();
+    c.enabled = o.enabled !== undefined ? o.enabled : true;
+    c.modelReady = o.modelReady !== undefined ? o.modelReady : true;
+    c.backendReady = o.backendReady !== undefined ? o.backendReady : true;
+    c.batteryPct = o.batteryPct !== undefined ? o.batteryPct : 100;
+    c.charging = o.charging === true;
+    c.thermalWarning = o.thermal === true;
+    c.foreground = o.foreground !== undefined ? o.foreground : true;
+    c.busy = o.busy === true;
+    c.manual = o.manual === true;
+    c.existingDoc = o.existingDoc === true;
+    c.docCount = o.docCount !== undefined ? o.docCount : 0;
+    c.maxDocs = o.maxDocs !== undefined ? o.maxDocs : AI.L.AI_MAX_DOCS;
+    c.quotaExceeded = o.quotaExceeded === true;
+    return c;
+  };
+  const reason = (o) => AI.POL.canGenerate(mk(o)).reason;
+  eq(reason({}), '');
+  eq(AI.POL.canGenerate(mk({})).allowed, true);
+  eq(reason({ enabled: false }), 'DISABLED');
+  eq(reason({ enabled: false, manual: true }), 'DISABLED', '关闭优先于手动');
+  eq(reason({ modelReady: false }), 'MODEL_MISSING');
+  eq(reason({ modelReady: false, manual: true }), 'MODEL_MISSING', '无模型时手动也不通过（降级由调用方置 modelReady）');
+  eq(reason({ backendReady: false }), 'BACKEND_UNAVAILABLE');
+  eq(reason({ batteryPct: AI.L.AI_BATTERY_MIN_PCT - 1, charging: false }), 'LOW_BATTERY');
+  eq(reason({ batteryPct: AI.L.AI_BATTERY_MIN_PCT, charging: false }), '', '恰好 30% 可通过');
+  eq(reason({ batteryPct: 5, charging: true }), '', '充电中不受电量限制');
+  eq(reason({ thermal: true }), 'THERMAL');
+  eq(reason({ foreground: false }), 'BACKGROUND');
+  eq(reason({ busy: true }), 'BUSY');
+  eq(reason({ docCount: 10, maxDocs: 10 }), 'LIMIT_REACHED');
+  eq(reason({ docCount: 10, maxDocs: 10, existingDoc: true }), '', '已有条目刷新不受条数上限限制');
+  eq(reason({ docCount: 9, maxDocs: 10 }), '');
+  eq(reason({ quotaExceeded: true }), 'QUOTA_EXCEEDED');
+  for (const o of [{ batteryPct: 1 }, { thermal: true }, { foreground: false }, { busy: true },
+    { docCount: 99, maxDocs: 1 }, { quotaExceeded: true }]) {
+    o.manual = true;
+    eq(reason(o), '', '手动按需生成跳过资源与容量限制: ' + JSON.stringify(o));
+    eq(AI.POL.canGenerate(mk(o)).allowed, true);
+  }
+  // 原因文案
+  for (const r of Object.values(AI.POL.GateReason)) {
+    const t = AI.POL.gateReasonText(r);
+    if (r === '') { eq(t, ''); } else { ok(t.length > 0, '门控文案 ' + r); }
+  }
+  eq(AI.POL.gateReasonText('LOW_BATTERY'), '电量较低，已暂停后台生成');
+  eq(AI.POL.gateReasonText('WHATEVER'), '');
+});
+
+test('摘要指纹与 stale 判定：确定性、敏感字段与 NPU↔CPU 不触发 stale', () => {
+  const fp = AI.POL.computeFingerprint(100, 1000, 2, 'm1', 3, 1);
+  eq(fp.length, 16);
+  ok(/^[0-9a-f]{16}$/.test(fp));
+  eq(fp, AI.POL.fingerprintForFile(100, 1000, 'm1', 3, 1, 2));
+  eq(fp, AI.POL.computeFingerprint(100, 1000, 2, 'm1', 3, 1), '确定性');
+  ok(fp !== AI.POL.computeFingerprint(101, 1000, 2, 'm1', 3, 1), 'size 参与指纹');
+  ok(fp !== AI.POL.computeFingerprint(100, 1001, 2, 'm1', 3, 1), 'mtime 参与指纹');
+  ok(fp !== AI.POL.computeFingerprint(100, 1000, 3, 'm1', 3, 1), 'extractorVersion 参与指纹');
+  ok(fp !== AI.POL.computeFingerprint(100, 1000, 2, 'm2', 3, 1), 'modelKey 参与指纹');
+  ok(fp !== AI.POL.computeFingerprint(100, 1000, 2, 'm1', 4, 1), 'promptVersion 参与指纹');
+  ok(fp !== AI.POL.computeFingerprint(100, 1000, 2, 'm1', 3, 2), 'policyVersion 参与指纹');
+  const doc = aiDoc({ modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2, backend: AI.BM.BackendId.CPU });
+  eq(AI.POL.isStaleDoc(doc, 'm1', 3, 1, 2), false);
+  eq(AI.POL.isStaleDoc(doc, 'm2', 3, 1, 2), true, '换模型 stale');
+  eq(AI.POL.isStaleDoc(doc, 'm1', 4, 1, 2), true, '提示词版本变化 stale');
+  eq(AI.POL.isStaleDoc(doc, 'm1', 3, 2, 2), true, '策略版本变化 stale');
+  eq(AI.POL.isStaleDoc(doc, 'm1', 3, 1, 3), true, '抽取器版本变化 stale');
+  const npuDoc = aiDoc({ modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2, backend: AI.BM.BackendId.NPU });
+  eq(AI.POL.isStaleDoc(npuDoc, 'm1', 3, 1, 2), false, '同一 modelKey 下 NPU↔CPU 切换不触发 stale');
+  const failed = aiDoc({ status: AI.MODELS.AiSummaryStatus.FAILED, modelKey: 'm0' });
+  eq(AI.POL.isStaleDoc(failed, 'm1', 3, 1, 2), false, '非 OK 条目不算 stale');
+  eq(AI.POL.versionsChanged('m1', 3, 1, 2, 'm1', 3, 1, 2), false);
+  eq(AI.POL.versionsChanged('m1', 3, 1, 2, 'm2', 3, 1, 2), true);
+  eq(AI.POL.versionsChanged('m1', 3, 1, 2, 'm1', 4, 1, 2), true);
+});
+
+test('差异计划：新增 / 变更 / 过期重生成 / 失败重试与次数上限 / 孤儿删除 / 条数上限', () => {
+  const roots = [mkRoot('r1', '文档', M.RootStatus.READY)];
+  const records = [
+    C.makeFileRecord('/r1/a.txt', false, 100, 1000, 'r1'),
+    C.makeFileRecord('/r1/b.md', false, 200, 2000, 'r1'),
+    C.makeFileRecord('/r1/photo.png', false, 300, 3000, 'r1'),
+    C.makeFileRecord('/r1/.hidden.txt', false, 50, 1000, 'r1'),
+    C.makeFileRecord('/r1/zero.txt', false, 0, 1000, 'r1'),
+    C.makeFileRecord('/r1/dir', true, 0, 1000, 'r1')
+  ];
+  const cands = AI.DIFF.collectCandidates(records, roots, []);
+  eq(cands.length, 2);
+  eq(cands[0].path, '/r1/a.txt'); eq(cands[0].size, 100); eq(cands[0].mtimeMs, 1000); eq(cands[0].rootId, 'r1');
+  eq(AI.DIFF.collectCandidates(records, [mkRoot('r1', '文档', M.RootStatus.NEEDS_AUTH)], []).length, 0, '根非 READY 不入候选');
+  eq(AI.DIFF.collectCandidates([C.makeFileRecord('/r1/proj/node_modules/x.js', false, 10, 1, 'r1')], roots,
+    ['node_modules']).length, 0, '排除目录不入候选');
+  const opts = (o = {}) => {
+    const d = new AI.DIFF.DiffOptions();
+    d.modelKey = o.modelKey !== undefined ? o.modelKey : 'm1';
+    d.promptVersion = o.promptVersion !== undefined ? o.promptVersion : 3;
+    d.policyVersion = o.policyVersion !== undefined ? o.policyVersion : 1;
+    d.extractorVersion = o.extractorVersion !== undefined ? o.extractorVersion : 2;
+    d.maxDocs = o.maxDocs !== undefined ? o.maxDocs : 100;
+    d.nowMs = o.nowMs !== undefined ? o.nowMs : 5000;
+    d.skipExhaustedFailed = o.skipExhaustedFailed !== undefined ? o.skipExhaustedFailed : true;
+    return d;
+  };
+  const fpOf = (c) => AI.POL.fingerprintForFile(c.size, c.mtimeMs, 'm1', 3, 1, 2);
+  // 空库：全部新增
+  const p0 = AI.DIFF.planDiff([], cands, opts());
+  eq(p0.toGenerate.length, 2); eq(p0.toRemove.length, 0); eq(p0.unchanged, 0);
+  eq(p0.toGenerate[0].reason, AI.MODELS.AiQueueReason.NEW);
+  eq(p0.toGenerate[0].size, 100); eq(p0.toGenerate[0].mtimeMs, 1000);
+  eq(p0.toGenerate[0].priority, AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.NEW));
+  // 条数上限
+  const pLimit = AI.DIFF.planDiff([], cands, opts({ maxDocs: 1 }));
+  eq(pLimit.toGenerate.length, 1); eq(pLimit.overLimit, 1);
+  // 已有条目：未变 / 内容变化 / stale / 版本过期
+  const docs = [
+    aiDoc({ path: '/r1/a.txt', docId: 1, fingerprint: fpOf(cands[0]), modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 }),
+    aiDoc({ path: '/old.txt', docId: 2, fingerprint: 'x', modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 })
+  ];
+  const p1 = AI.DIFF.planDiff(docs, cands, opts());
+  eq(p1.unchanged, 1, 'a.txt 未变');
+  eq(p1.toGenerate.length, 1); eq(p1.toGenerate[0].path, '/r1/b.md'); eq(p1.toGenerate[0].reason, AI.MODELS.AiQueueReason.NEW);
+  deepEq(p1.toRemove, ['/old.txt']);
+  // 内容变化 → CHANGED
+  const changedDoc = aiDoc({ path: '/r1/a.txt', docId: 1, fingerprint: 'old-fp', modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p2 = AI.DIFF.planDiff([changedDoc], cands, opts());
+  const chg = p2.toGenerate.filter((x) => x.path === '/r1/a.txt');
+  eq(chg.length, 1); eq(chg[0].reason, AI.MODELS.AiQueueReason.CHANGED);
+  // 指纹一致但标记 stale → MODEL，并计入 staleCount
+  const staleDoc = aiDoc({ path: '/r1/a.txt', docId: 1, fingerprint: fpOf(cands[0]), stale: true, modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p3 = AI.DIFF.planDiff([staleDoc], cands, opts());
+  eq(p3.staleCount, 1);
+  const modelItem = p3.toGenerate.filter((x) => x.path === '/r1/a.txt');
+  eq(modelItem.length, 1); eq(modelItem[0].reason, AI.MODELS.AiQueueReason.MODEL);
+  // 版本过期（模型键不同）→ MODEL
+  const oldModelDoc = aiDoc({ path: '/r1/a.txt', docId: 1, fingerprint: fpOf(cands[0]), modelKey: 'm0', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p4 = AI.DIFF.planDiff([oldModelDoc], cands, opts());
+  eq(p4.staleCount, 1);
+  eq(p4.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].reason, AI.MODELS.AiQueueReason.MODEL);
+  // 失败条目：指纹变化 → CHANGED；未达上限 → RETRY；达上限 → 跳过
+  const failedSame = aiDoc({ path: '/r1/a.txt', docId: 1, status: AI.MODELS.AiSummaryStatus.FAILED, attempts: 1,
+    fingerprint: fpOf(cands[0]), modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p5 = AI.DIFF.planDiff([failedSame], cands, opts());
+  eq(p5.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].reason, AI.MODELS.AiQueueReason.RETRY);
+  eq(p5.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].attempts, 1);
+  const failedMax = aiDoc({ path: '/r1/a.txt', docId: 1, status: AI.MODELS.AiSummaryStatus.FAILED, attempts: 3,
+    fingerprint: fpOf(cands[0]), modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p6 = AI.DIFF.planDiff([failedMax], cands, opts());
+  eq(p6.toGenerate.filter((x) => x.path === '/r1/a.txt').length, 0);
+  ok(p6.skipped >= 1, '达到重试上限的失败条目被跳过');
+  const p6b = AI.DIFF.planDiff([failedMax], cands, opts({ skipExhaustedFailed: false }));
+  eq(p6b.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].reason, AI.MODELS.AiQueueReason.RETRY);
+  const failedChanged = aiDoc({ path: '/r1/a.txt', docId: 1, status: AI.MODELS.AiSummaryStatus.FAILED, attempts: 3,
+    fingerprint: 'other', modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  const p7 = AI.DIFF.planDiff([failedChanged], cands, opts());
+  eq(p7.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].reason, AI.MODELS.AiQueueReason.CHANGED);
+  eq(p7.toGenerate.filter((x) => x.path === '/r1/a.txt')[0].attempts, 0);
+  // EMPTY / TOO_LARGE：文件未变跳过，变化后重新判定
+  const emptyDoc = aiDoc({ path: '/r1/a.txt', docId: 1, status: AI.MODELS.AiSummaryStatus.EMPTY,
+    fingerprint: fpOf(cands[0]), modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  eq(AI.DIFF.planDiff([emptyDoc], cands, opts()).skipped >= 1, true);
+  const emptyChanged = aiDoc({ path: '/r1/a.txt', docId: 1, status: AI.MODELS.AiSummaryStatus.EMPTY,
+    fingerprint: 'other', modelKey: 'm1', promptVersion: 3, policyVersion: 1, extractorVersion: 2 });
+  eq(AI.DIFF.planDiff([emptyChanged], cands, opts()).toGenerate.filter((x) => x.path === '/r1/a.txt')[0].reason,
+    AI.MODELS.AiQueueReason.CHANGED);
+  // 队列优先级：manual > changed > new/retry > model
+  ok(AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.MANUAL) > AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.CHANGED));
+  ok(AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.CHANGED) > AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.NEW));
+  eq(AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.NEW), AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.RETRY));
+  ok(AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.NEW) > AI.MODELS.queuePriority(AI.MODELS.AiQueueReason.MODEL));
+});
+
+// ======================= AI 存储（services/AiSummaryStore） =======================
+
+/** 内存文件 IO 端口（模拟 AI 索引目录；chunks 追加避免大 WAL 反复拷贝） */
+class MemIo {
+  constructor() {
+    this.files = new Map();
+    this.opCount = 0;
+  }
+  _set(name, u8) {
+    this.files.set(name, { chunks: [u8.slice()], size: u8.length });
+  }
+  _bytes(name) {
+    const f = this.files.get(name);
+    if (f === undefined) return null;
+    const out = new Uint8Array(f.size);
+    let off = 0;
+    for (const c of f.chunks) { out.set(c, off); off += c.length; }
+    return out;
+  }
+  has(name) { return this.files.has(name); }
+  names() { return Array.from(this.files.keys()); }
+  clone() {
+    const c = new MemIo();
+    this.files.forEach((f, k) => {
+      c.files.set(k, { chunks: f.chunks.map((x) => x.slice()), size: f.size });
+    });
+    return c;
+  }
+  async read(name) { return this._bytes(name); }
+  async write(name, data) { this._set(name, data); this.opCount++; }
+  async append(name, data) {
+    let f = this.files.get(name);
+    if (f === undefined) { f = { chunks: [], size: 0 }; this.files.set(name, f); }
+    f.chunks.push(data.slice());
+    f.size += data.length;
+    this.opCount++;
+  }
+  async rename(from, to) {
+    const f = this.files.get(from);
+    if (f === undefined) throw new Error('ENOENT:' + from);
+    this.files.delete(from);
+    this.files.set(to, f);
+    this.opCount++;
+  }
+  async remove(name) { this.files.delete(name); this.opCount++; }
+  async list(dir) {
+    const out = [];
+    for (const k of this.files.keys()) {
+      if (dir === '') {
+        if (k.indexOf('/') < 0) out.push(k);
+      } else if (k.indexOf(dir + '/') === 0) {
+        out.push(k.substring(dir.length + 1));
+      }
+    }
+    return out;
+  }
+  async stat(name) { const f = this.files.get(name); return f === undefined ? -1 : f.size; }
+}
+
+async function storeUpsert(store, o) {
+  const doc = aiDoc(o);
+  if (o.docId === undefined || o.docId === null) {
+    doc.docId = store.allocDocId();
+  }
+  await store.upsert(doc, o.nowMs !== undefined ? o.nowMs : 5000);
+  return doc;
+}
+
+test('AI 存储：新建库立即落盘 manifest，未 compact 的 WAL 在重启后重放恢复', async () => {
+  const io = new MemIo();
+  const s1 = new AI_STORE.AiSummaryStore(io);
+  const r1 = await s1.load(1000);
+  eq(r1.ok, true); eq(r1.created, true); eq(r1.corrupted, false); eq(r1.replayedOps, 0); eq(r1.docs, 0);
+  eq(s1.isMemoryMode(), true);
+  ok(io.has('manifest.json'), '新建库必须立即写 manifest 作为提交点');
+  const mp = AI.SCH.parseManifest(Buffer.from(io._bytes('manifest.json')).toString('utf8'));
+  eq(mp.ok, true);
+  eq(mp.manifest.counts.postingsPersisted, false, '新建库从内存模式起步（倒排未落盘）');
+  eq(mp.manifest.modelKey, '', 'modelKey 未设置时为空串');
+  eq(mp.manifest.nextDocId, 1);
+  await storeUpsert(s1, { path: '/r1/a.txt', summary: aiSummary('本地索引方案', ['支持摘要检索'], ['索引']) });
+  await storeUpsert(s1, { path: '/r1/b.txt', summary: aiSummary('年度总结报告', ['完成索引优化'], ['总结']) });
+  ok(io.has('wal.log'));
+  ok(!io.has('meta.0.bin'), '未压缩前不写桶文件');
+  eq(s1.getManifest().counts.total, 2);
+  eq(s1.getManifest().nextDocId, 3);
+  // 模拟进程退出（未 compact）：同一存储重新加载，WAL 重放恢复
+  const s2 = new AI_STORE.AiSummaryStore(io.clone());
+  const r2 = await s2.load(2000);
+  eq(r2.ok, true); eq(r2.created, false); eq(r2.corrupted, false);
+  eq(r2.replayedOps, 2); eq(r2.docs, 2);
+  eq(s2.isMemoryMode(), true);
+  const got = s2.findByPath('/r1/a.txt');
+  ok(got !== null);
+  eq(got.docId, 1); eq(got.summary.oneLine, '本地索引方案');
+  eq(got.summary.bullets[0], '支持摘要检索'); eq(got.summary.keywords[0], '索引');
+  eq(s2.totalCount(), 2);
+  eq(s2.getManifest().nextDocId, 3, '重放后 docId 分配点不回退');
+  const sr = await s2.search('摘要', 10, null);
+  eq(sr.hits.length, 1); eq(sr.hits[0].doc.path, '/r1/a.txt');
+  eq(sr.emptyReason, '');
+});
+
+test('AI 存储：压缩落盘与重载（内存模式），删除后空桶清理', async () => {
+  const io = new MemIo();
+  const s = new AI_STORE.AiSummaryStore(io);
+  await s.load(1000);
+  const ev = [new AI.MODELS.EvidenceItem('索引默认保存在应用目录', 0, 10, 23)];
+  await storeUpsert(s, { docId: 1, path: '/r1/a.txt', size: 111, mtimeMs: 2222, updatedAt: 555,
+    summary: aiSummary('本地索引方案', ['支持摘要检索'], ['索引']), evidence: ev,
+    backend: AI.BM.BackendId.CPU, stale: true, truncated: true,
+    generator: AI.MODELS.AiSummaryGenerator.EXTRACTIVE, errorCode: 8, attempts: 2 });
+  await storeUpsert(s, { docId: 2, path: '/r1/b.txt', rootId: 'r2', summary: aiSummary('年度总结报告', ['完成索引优化'], ['总结']) });
+  await s.compact(3000);
+  eq(s.pendingWalOps(), 0);
+  eq(s.getManifest().generation, 1);
+  eq(s.getManifest().counts.total, 2);
+  const bA = AI.BKT.bucketOfPath('/r1/a.txt');
+  ok(io.has('manifest.json'));
+  ok(io.has('meta.' + bA + '.bin'), 'meta 桶落盘');
+  ok(io.has('docs.' + bA + '.bin'), 'docs 桶落盘');
+  eq(io._bytes('wal.log').length, 0, '压缩后 WAL 清空');
+  eq(io.names().some((n) => n.indexOf('postings.') === 0), false, '条数不足 10000 时落盘倒排不生成');
+  eq(s.getManifest().counts.postingsPersisted, false);
+  const s2 = new AI_STORE.AiSummaryStore(io.clone());
+  const r2 = await s2.load(4000);
+  eq(r2.ok, true); eq(r2.created, false); eq(r2.replayedOps, 0); eq(r2.docs, 2);
+  ok(r2.corruptedBuckets === 0);
+  const got = s2.findByPath('/r1/a.txt');
+  ok(got !== null);
+  eq(got.docId, 1); eq(got.summary.oneLine, '本地索引方案');
+  eq(got.summary.bullets.join('|'), '支持摘要检索'); eq(got.summary.keywords.join('|'), '索引');
+  eq(got.evidence.length, 1); eq(got.evidence[0].quote, '索引默认保存在应用目录');
+  eq(got.backend, AI.BM.BackendId.CPU); eq(got.stale, true); eq(got.truncated, true);
+  eq(got.generator, AI.MODELS.AiSummaryGenerator.EXTRACTIVE); eq(got.errorCode, 8); eq(got.attempts, 2);
+  eq(got.size, 111); eq(got.mtimeMs, 2222); eq(got.updatedAt, 555); eq(got.rootId, 'r1');
+  const others = s2.findByPath('/r1/b.txt');
+  ok(others !== null); eq(others.rootId, 'r2'); eq(others.backend, AI.BM.BackendId.NPU, 'NPU 摘要标志位往返');
+  const sr = await s2.search('总结', 10, null);
+  eq(sr.hits.length, 1); eq(sr.hits[0].doc.path, '/r1/b.txt');
+  // 删除唯一文档后压缩：空桶文件被清理
+  const io2 = new MemIo();
+  const s3 = new AI_STORE.AiSummaryStore(io2);
+  await s3.load(1000);
+  await storeUpsert(s3, { docId: 1, path: '/r1/only.txt' });
+  await s3.compact(2000);
+  const bOnly = AI.BKT.bucketOfPath('/r1/only.txt');
+  ok(io2.has('meta.' + bOnly + '.bin') && io2.has('docs.' + bOnly + '.bin'));
+  eq(await s3.removeByPath('/r1/only.txt', 2500), true);
+  await s3.compact(2600);
+  eq(s3.totalCount(), 0);
+  eq(io2.has('meta.' + bOnly + '.bin'), false, '空 meta 桶被清理');
+  eq(io2.has('docs.' + bOnly + '.bin'), false, '空 docs 桶被清理');
+});
+
+test('AI 存储：检索 AND 语义、limit/truncated、空结果分类与短查询', async () => {
+  const io = new MemIo();
+  const s = new AI_STORE.AiSummaryStore(io);
+  await s.load(1000);
+  const emptyRes = await s.search('搜索', 10, null);
+  eq(emptyRes.hits.length, 0); eq(emptyRes.total, 0);
+  eq(emptyRes.emptyReason, AI.MODELS.AiEmptyReason.NO_SUMMARY);
+  eq((await s.search('我', 10, null)).emptyReason, AI.MODELS.AiEmptyReason.QUERY_TOO_SHORT);
+  eq((await s.search('a', 10, null)).emptyReason, AI.MODELS.AiEmptyReason.QUERY_TOO_SHORT);
+  eq((await s.search('', 10, null)).emptyReason, AI.MODELS.AiEmptyReason.QUERY_TOO_SHORT);
+  eq((await s.search('   ', 10, null)).emptyReason, AI.MODELS.AiEmptyReason.QUERY_TOO_SHORT);
+  await storeUpsert(s, { docId: 1, path: '/r1/d1.txt', mtimeMs: 1000,
+    summary: aiSummary('数据库索引优化指南', ['覆盖分片与压缩'], ['数据库', '索引']) });
+  await storeUpsert(s, { docId: 2, path: '/r1/d2.txt', mtimeMs: 2000,
+    summary: aiSummary('年度工作总结', ['数据库索引优化完成'], ['总结']) });
+  await storeUpsert(s, { docId: 3, path: '/r1/d3.txt', mtimeMs: 1500,
+    summary: aiSummary('风险控制手册', ['数据库备份策略'], ['风险']) });
+  // 「数据库」按 CJK 二元组拆成「数据」「据库」两个 token，AND 求交
+  const r = await s.search('数据库', 10, null);
+  eq(r.total, 3); eq(r.hits.length, 3); eq(r.truncated, false);
+  eq(r.hits[0].doc.path, '/r1/d1.txt', 'oneLine + keywords 命中得分最高');
+  eq(r.hits[1].doc.path, '/r1/d2.txt', '同分按 mtime 降序');
+  eq(r.hits[2].doc.path, '/r1/d3.txt');
+  ok(r.hits[0].score > r.hits[1].score);
+  deepEq(r.hits[0].matchedFields, ['oneLine', 'keywords']);
+  deepEq(r.hits[1].matchedFields, ['bullets']);
+  const and = await s.search('数据库 压缩', 10, null);
+  eq(and.total, 1); eq(and.hits[0].doc.path, '/r1/d1.txt');
+  const no = await s.search('数据库 不存在的词', 10, null);
+  eq(no.hits.length, 0); eq(no.total, 0); eq(no.emptyReason, AI.MODELS.AiEmptyReason.NO_MATCH);
+  const limited = await s.search('数据库', 1, null);
+  eq(limited.hits.length, 1); eq(limited.total, 3); eq(limited.truncated, true);
+  const filtered = await s.search('数据库', 2, (d) => d.path.indexOf('d2') >= 0);
+  eq(filtered.hits.length, 1); eq(filtered.hits[0].doc.path, '/r1/d2.txt');
+  const allFilteredOut = await s.search('数据库', 2, () => false);
+  eq(allFilteredOut.hits.length, 0); eq(allFilteredOut.emptyReason, AI.MODELS.AiEmptyReason.NO_MATCH);
+  eq(s.findByPath('/r1/none.txt'), null);
+  ok((await s.search('数据库', 10, null)).elapsedMs >= 0);
+});
+
+test('AI 存储：改名 / 标记过期 / 失败记录与重启后一致性', async () => {
+  const io = new MemIo();
+  const s = new AI_STORE.AiSummaryStore(io);
+  await s.load(1000);
+  await storeUpsert(s, { docId: 1, path: '/r1/a.txt', fingerprint: 'fp1',
+    summary: aiSummary('本地索引方案', ['支持摘要检索'], ['索引']) });
+  await storeUpsert(s, { docId: 2, path: '/r1/b.txt', summary: aiSummary('年度总结报告', ['完成索引优化'], ['总结']) });
+  // 改名：只迁移路径，不重生成
+  eq(await s.renamePath('/r1/a.txt', '/r1/a2.txt', 1500), true);
+  eq(await s.renamePath('/r1/a.txt', '/r1/a2.txt', 1500), false, '旧路径已不存在');
+  eq(await s.renamePath('/r1/none.txt', '/r1/x.txt', 1500), false);
+  eq(await s.renamePath('/r1/b.txt', '/r1/b.txt', 1500), false);
+  eq(s.findByPath('/r1/a.txt'), null);
+  const moved = s.findByPath('/r1/a2.txt');
+  ok(moved !== null); eq(moved.docId, 1); eq(moved.fingerprint, 'fp1');
+  eq((await s.search('检索', 10, null)).hits[0].doc.path, '/r1/a2.txt');
+  // 全量标 stale：只标记尚未 stale 的 OK 条目
+  eq(await s.markAllStale('m1', 3, 1, 2, 1600), 2);
+  eq(s.findByPath('/r1/a2.txt').stale, true); eq(s.findByPath('/r1/b.txt').stale, true);
+  eq(await s.markAllStale('m1', 3, 1, 2, 1700), 0);
+  eq(s.getManifest().counts.stale, 2);
+  eq((await s.search('总结', 10, null)).total, 1, 'stale 条目保留可搜');
+  // 失败记录：不产生正文、不计入检索
+  const failed = await s.markFailed('/r1/c.txt', 'r1', 500, 3000, 'fp-c', 8, 2, 1800, 'm1', 3, 1, 2);
+  eq(failed.status, AI.MODELS.AiSummaryStatus.FAILED);
+  eq(failed.errorCode, 8); eq(failed.attempts, 2);
+  eq(s.findByPath('/r1/c.txt').status, AI.MODELS.AiSummaryStatus.FAILED);
+  eq((await s.search('总结', 10, null)).total, 1, 'FAILED 条目不进检索');
+  eq(s.getManifest().counts.failed, 1);
+  eq(s.getManifest().counts.total, 3);
+  // 删除
+  eq(await s.removeByPath('/r1/b.txt', 1900), true);
+  eq(await s.removeByPath('/r1/b.txt', 1900), false);
+  eq(s.findByPath('/r1/b.txt'), null);
+  eq(s.getManifest().counts.total, 2);
+  eq(s.getManifest().counts.ok, 1);
+  // 重启：未压缩 → WAL 重放保持一致
+  const s2 = new AI_STORE.AiSummaryStore(io.clone());
+  const r2 = await s2.load(2000);
+  eq(r2.ok, true); eq(r2.replayedOps, 7); eq(r2.docs, 2);
+  const a2 = s2.findByPath('/r1/a2.txt');
+  ok(a2 !== null); eq(a2.docId, 1); eq(a2.stale, true); eq(a2.fingerprint, 'fp1');
+  eq(s2.findByPath('/r1/a.txt'), null);
+  eq(s2.findByPath('/r1/b.txt'), null, '删除在重放后仍生效');
+  const c2 = s2.findByPath('/r1/c.txt');
+  ok(c2 !== null); eq(c2.status, AI.MODELS.AiSummaryStatus.FAILED); eq(c2.errorCode, 8); eq(c2.attempts, 2);
+  eq(s2.getManifest().counts.total, 2); eq(s2.getManifest().counts.ok, 1);
+  eq(s2.getManifest().counts.failed, 1); eq(s2.getManifest().counts.stale, 1);
+  const sr2 = await s2.search('总结', 10, null);
+  eq(sr2.total, 0, '被删除条目不参与检索');
+  eq((await s2.search('索引', 10, null)).hits[0].doc.path, '/r1/a2.txt');
+  eq(s2.getManifest().lastSeq, 7);
+});
+
+test('AI 存储：manifest 损坏隔离重建；单个桶损坏只丢该桶；WAL 半条截断', async () => {
+  // (1) manifest 损坏 → 隔离旧数据 + 重建新库
+  const io = new MemIo();
+  const s = new AI_STORE.AiSummaryStore(io);
+  await s.load(1000);
+  await storeUpsert(s, { docId: 1, path: '/r1/a.txt' });
+  await s.compact(2000);
+  io._set('manifest.json', new Uint8Array([123, 98, 97, 100]));
+  const s2 = new AI_STORE.AiSummaryStore(io);
+  const r2 = await s2.load(3000);
+  eq(r2.ok, true); eq(r2.corrupted, true); eq(r2.created, false); eq(r2.error, 'MALFORMED');
+  eq(r2.docs, 0); eq(s2.totalCount(), 0);
+  ok(io.has('corrupt-3000-manifest.json'), '损坏 manifest 被改名隔离');
+  ok(io.names().some((n) => n.indexOf('corrupt-3000-meta.') === 0), '旧桶文件一并隔离');
+  ok(io.names().some((n) => n.indexOf('corrupt-3000-docs.') === 0), '旧 docs 桶一并隔离');
+  ok(io.has('manifest.json'), '立即重建新 manifest');
+  const fresh = AI.SCH.parseManifest(Buffer.from(io._bytes('manifest.json')).toString('utf8'));
+  eq(fresh.ok, true); eq(fresh.manifest.counts.postingsPersisted, false);
+  eq(fresh.manifest.counts.total, 0);
+  eq(s2.findByPath('/r1/a.txt'), null);
+  // (2) 单个 meta 桶损坏：只丢该桶的条目，其余条目照常
+  let p1 = '/r1/one.txt';
+  const b1 = AI.BKT.bucketOfPath(p1);
+  let p2 = '';
+  for (let i = 0; i < 5000 && p2.length === 0; i++) {
+    const cand = '/r1/two-' + i + '.txt';
+    if (AI.BKT.bucketOfPath(cand) !== b1) p2 = cand;
+  }
+  ok(p2.length > 0, '找到不同桶的第二个路径');
+  const io2 = new MemIo();
+  const s3 = new AI_STORE.AiSummaryStore(io2);
+  await s3.load(1000);
+  await storeUpsert(s3, { docId: 1, path: p1, summary: aiSummary('甲文档索引', ['甲要点内容'], ['甲词']) });
+  await storeUpsert(s3, { docId: 2, path: p2, summary: aiSummary('乙文档摘要', ['乙要点内容'], ['乙词']) });
+  await s3.compact(2000);
+  const metaName = 'meta.' + b1 + '.bin';
+  ok(io2.has(metaName));
+  const badBucket = io2._bytes(metaName).slice();
+  badBucket[badBucket.length - 1] ^= 0xff;
+  io2._set(metaName, badBucket);
+  const s4 = new AI_STORE.AiSummaryStore(io2);
+  const r4 = await s4.load(3000);
+  eq(r4.ok, true); eq(r4.corrupted, false);
+  eq(r4.corruptedBuckets, 1);
+  eq(r4.docs, 1, '仅损坏桶对应的条目丢失');
+  eq(s4.findByPath(p1), null);
+  ok(s4.findByPath(p2) !== null);
+  eq((await s4.search('乙词', 10, null)).total, 1);
+  eq((await s4.search('甲词', 10, null)).total, 0);
+  ok(io2.names().some((n) => n === 'corrupt-3000-meta.' + b1 + '.bin'), '损坏桶被隔离');
+  // (3) WAL 尾部半条：只重放有效前缀
+  const io3 = new MemIo();
+  const s5 = new AI_STORE.AiSummaryStore(io3);
+  await s5.load(1000);
+  await storeUpsert(s5, { docId: 1, path: '/r1/w1.txt', summary: aiSummary('第一条摘要', ['内容一'], ['第一']) });
+  await storeUpsert(s5, { docId: 2, path: '/r1/w2.txt', summary: aiSummary('第二条摘要', ['内容二'], ['第二']) });
+  await io3.append('wal.log', new Uint8Array([0x40, 0x00, 0x00]));
+  const s6 = new AI_STORE.AiSummaryStore(io3.clone());
+  const r6 = await s6.load(2000);
+  eq(r6.ok, true); eq(r6.replayedOps, 2); eq(r6.docs, 2);
+  ok(s6.findByPath('/r1/w1.txt') !== null || s6.findByPath('/r1/w2.txt') !== null);
+  // (4) WAL 第 2 条 CRC 损坏：只重放第 1 条
+  const io4 = new MemIo();
+  const s7 = new AI_STORE.AiSummaryStore(io4);
+  await s7.load(1000);
+  await storeUpsert(s7, { docId: 1, path: '/r1/w1.txt', summary: aiSummary('第一条摘要', ['内容一'], ['第一']) });
+  await storeUpsert(s7, { docId: 2, path: '/r1/w2.txt', summary: aiSummary('第二条摘要', ['内容二'], ['第二']) });
+  const walBytes = io4._bytes('wal.log').slice();
+  walBytes[walBytes.length - 1] ^= 0xff;
+  io4._set('wal.log', walBytes);
+  const s8 = new AI_STORE.AiSummaryStore(io4);
+  const r8 = await s8.load(2000);
+  eq(r8.replayedOps, 1); eq(r8.docs, 1);
+  ok(s8.findByPath('/r1/w1.txt') !== null);
+  eq(s8.findByPath('/r1/w2.txt'), null, 'CRC 不符的后半条被丢弃');
+});
+
+test('AI 存储：规模 10,000 条触发倒排落盘并切换懒读模式（检索 / 增量 / 压缩 / 删除）', async () => {
+  const io = new MemIo();
+  const s = new AI_STORE.AiSummaryStore(io);
+  await s.load(1000);
+  const N = AI.L.AI_POSTINGS_PERSIST_MIN;
+  eq(N, 10000);
+  for (let i = 0; i < N; i++) {
+    const d = aiDoc({
+      path: '/r1/doc-' + i + '.txt', docId: i + 1, mtimeMs: 1000 + i,
+      summary: aiSummary('批量文档编号 ' + (i % 100) + ' 的索引摘要', ['包含公共词与摘要内容'], ['公共词', '批量'])
+    });
+    await s.upsert(d, 1000);
+  }
+  eq(s.allDocs().length, N);
+  ok(s.shouldCompact(), '超过 500 条 WAL 记录应触发压缩');
+  await s.compact(5000);
+  eq(s.pendingWalOps(), 0);
+  eq(s.getManifest().counts.postingsPersisted, true);
+  ok(io.names().some((n) => n.indexOf('postings.') === 0), 'N ≥ 10000 时倒排桶落盘');
+  // 重载：进入懒读模式
+  const s2 = new AI_STORE.AiSummaryStore(io);
+  const t0 = Date.now();
+  const r = await s2.load(6000);
+  eq(r.ok, true); eq(r.created, false); eq(r.docs, N); eq(r.replayedOps, 0);
+  eq(s2.isMemoryMode(), false, '倒排已落盘 → 懒读模式');
+  ok(Date.now() - t0 < 2000, '懒读模式启动应接近 O(1)');
+  const sr = await s2.search('公共词', 10, null);
+  eq(sr.total, N); eq(sr.hits.length, 10); eq(sr.truncated, true);
+  ok(sr.hits[0].doc.summary.oneLine.length > 0, '懒读模式命中后从 docs 桶补齐正文');
+  ok(sr.hits[0].matchedFields.indexOf('keywords') >= 0);
+  eq(sr.hits[0].doc.path, '/r1/doc-' + (N - 1) + '.txt', '同分按 mtime 降序取最新');
+  // 懒读模式增量：新增 → overlay 可搜，未压缩也不影响
+  const add = aiDoc({ path: '/r1/new-doc.txt', docId: N + 1, mtimeMs: 9000,
+    summary: aiSummary('新增的独特文件摘要', ['懒读增量验证'], ['独特词']) });
+  await s2.upsert(add, 7000);
+  const srNew = await s2.search('独特词', 10, null);
+  eq(srNew.total, 1); eq(srNew.hits[0].doc.path, '/r1/new-doc.txt');
+  eq(srNew.hits[0].doc.docId, N + 1);
+  // 懒读模式按路径查（从桶反查 + overlay）
+  const gotOld = await s2.findByPathAsync('/r1/doc-42.txt');
+  ok(gotOld !== null); eq(gotOld.summary.oneLine.indexOf('批量文档编号 42'), 0);
+  eq(await s2.findByPathAsync('/r1/new-doc.txt') !== null, true);
+  eq(await s2.findByPathAsync('/r1/none.txt'), null);
+  // 压缩懒读：只重写受影响桶，随后重载数据一致
+  await s2.compact(8000);
+  eq(s2.getManifest().counts.total, N + 1);
+  const s3 = new AI_STORE.AiSummaryStore(io);
+  const r3 = await s3.load(9000);
+  eq(r3.docs, N + 1); eq(s3.isMemoryMode(), false);
+  eq((await s3.search('独特词', 10, null)).total, 1, '压缩后新条目从倒排桶可搜');
+  const sr4 = await s3.search('公共词', 5, null);
+  eq(sr4.total, N); eq(sr4.hits.length, 5);
+  // 懒读模式删除：立即不可搜；压缩后重启仍不可搜
+  eq(await s3.removeByPath('/r1/new-doc.txt', 10000), true);
+  eq((await s3.search('独特词', 10, null)).total, 0);
+  await s3.compact(11000);
+  const s4 = new AI_STORE.AiSummaryStore(io);
+  const r4 = await s4.load(12000);
+  eq(r4.docs, N); eq(s4.isMemoryMode(), false);
+  eq((await s4.search('独特词', 10, null)).total, 0);
+  eq((await s4.search('公共词', 10, null)).total, N);
+  // 懒读模式更新已有条目（同 docId 改摘要）
+  const upd = (await s4.findByPathAsync('/r1/doc-7.txt')).clone();
+  upd.summary = aiSummary('改写后的唯一摘要', ['全新内容'], ['唯一词']);
+  await s4.upsert(upd, 13000);
+  eq((await s4.search('唯一词', 10, null)).total, 1, '更新后立即按新摘要可搜');
+  eq((await s4.search('唯一词', 10, null)).hits[0].doc.docId, 8, '更新沿用原 docId');
+  await s4.compact(14000);
+  const s5 = new AI_STORE.AiSummaryStore(io);
+  const r5 = await s5.load(15000);
+  eq(r5.docs, N);
+  const hitUpd = await s5.search('唯一词', 10, null);
+  eq(hitUpd.total, 1); eq(hitUpd.hits[0].doc.path, '/r1/doc-7.txt');
+  eq(hitUpd.hits[0].doc.summary.oneLine, '改写后的唯一摘要');
+});
+
+// ======================= AiSummaryPrefs / AiModelRegistry =======================
+
+test('AI 偏好：序列化往返与容错解析（坏 JSON / 类型错误 / 越界 / 探测缓存）', async () => {
+  eq(AI_PREFS.AI_PREFS_FILE, 'flashfind-ai-prefs');
+  const def = new AI_PREFS.AiSummaryPrefs();
+  eq(def.enabled, false, '默认关闭');
+  eq(def.forceCpu, false);
+  eq(def.saveEvidence, true);
+  eq(def.degradeToExtractive, true);
+  eq(def.maxDocs, AI.L.AI_MAX_DOCS);
+  eq(def.activeBackend, AI.BM.BackendId.CPU);
+  eq(def.excludedRootIds.length, 0);
+  eq(def.npuProbe, null);
+  const p = new AI_PREFS.AiSummaryPrefs();
+  p.enabled = true; p.forceCpu = true; p.saveEvidence = false; p.degradeToExtractive = false;
+  p.excludedRootIds = ['r2', 'r3']; p.modelKey = 'qwen2.5-0.5b-instruct'; p.activeBackend = AI.BM.BackendId.NPU;
+  p.fallbackReason = 'NPU_OOM'; p.maxDocs = 12000;
+  const probe = new AI.BM.NpuProbeResult();
+  probe.available = true; probe.reason = AI.BM.NpuReason.OK; probe.soc = 'kirin_x90';
+  probe.systemVersion = 'HarmonyOS 6.0.0'; probe.cannVersion = 'hiaiversion 1.2.0.0';
+  probe.engineVersion = '1.2.0'; probe.probedAt = 1767225600000;
+  p.npuProbe = probe;
+  const text = AI_PREFS.serializePrefs(p);
+  const back = AI_PREFS.parsePrefs(text);
+  eq(back.enabled, true); eq(back.forceCpu, true); eq(back.saveEvidence, false);
+  eq(back.degradeToExtractive, false); deepEq(back.excludedRootIds, ['r2', 'r3']);
+  eq(back.modelKey, 'qwen2.5-0.5b-instruct'); eq(back.activeBackend, AI.BM.BackendId.NPU);
+  eq(back.fallbackReason, 'NPU_OOM'); eq(back.maxDocs, 12000);
+  ok(back.npuProbe !== null);
+  eq(back.npuProbe.available, true); eq(back.npuProbe.reason, AI.BM.NpuReason.OK);
+  eq(back.npuProbe.soc, 'kirin_x90'); eq(back.npuProbe.engineVersion, '1.2.0');
+  eq(back.npuProbe.probedAt, 1767225600000);
+  // 内存实现返回副本
+  const mem = new AI_PREFS.MemoryAiPrefs();
+  await mem.save(p);
+  const l1 = await mem.load();
+  l1.enabled = false; l1.excludedRootIds.push('x');
+  const l2 = await mem.load();
+  eq(l2.enabled, true); deepEq(l2.excludedRootIds, ['r2', 'r3'], 'MemoryAiPrefs 存取为深拷贝');
+  // 容错解析
+  const bad1 = AI_PREFS.parsePrefs('');
+  eq(bad1.enabled, false); eq(bad1.maxDocs, AI.L.AI_MAX_DOCS);
+  const bad2 = AI_PREFS.parsePrefs('{not json');
+  eq(bad2.enabled, false); eq(bad2.npuProbe, null);
+  const bad3 = AI_PREFS.parsePrefs('[1,2,3]');
+  eq(bad3.enabled, false);
+  const bad4 = AI_PREFS.parsePrefs('null');
+  eq(bad4.enabled, false);
+  const weird = AI_PREFS.parsePrefs(JSON.stringify({
+    enabled: 'yes', forceCpu: 1, saveEvidence: 0, degradeToExtractive: null,
+    excludedRootIds: ['a', 'a', '', 5, 'b'], modelKey: 7, activeBackend: 'npu',
+    fallbackReason: 9, maxDocs: -10, npuProbe: { available: 'true', reason: 'NPU_OOM', soc: 1, probedAt: 'x' }
+  }));
+  eq(weird.enabled, false, '非布尔值不当作 true');
+  eq(weird.forceCpu, false);
+  eq(weird.saveEvidence, true, '仅显式 false 才关闭');
+  eq(weird.degradeToExtractive, true);
+  deepEq(weird.excludedRootIds, ['a', 'b'], '去重并过滤非字符串 / 空串');
+  eq(weird.modelKey, '');
+  eq(weird.activeBackend, AI.BM.BackendId.NPU, '活跃后端识别 npu');
+  eq(weird.fallbackReason, '');
+  eq(weird.maxDocs, AI.L.AI_MAX_DOCS, '非法 maxDocs 回落默认');
+  ok(weird.npuProbe !== null);
+  eq(weird.npuProbe.available, false, '字符串 "true" 不算可用');
+  eq(weird.npuProbe.reason, AI.BM.NpuReason.NPU_OOM);
+  eq(weird.npuProbe.probedAt, 0);
+  const clamp = AI_PREFS.parsePrefs(JSON.stringify({ maxDocs: 999999999 }));
+  eq(clamp.maxDocs, AI.L.AI_MAX_DOCS * 4, 'maxDocs 上限钳制');
+  const clone = AI_PREFS.clonePrefs(p);
+  clone.excludedRootIds.push('r9');
+  eq(p.excludedRootIds.length, 2, 'clonePrefs 深拷贝数组');
+});
+
+test('AI 模型注册表：默认条目 / 未核验不可下载 / 变体查找', () => {
+  const entries = AI_REG.buildDefaultRegistry();
+  eq(entries.length, 2);
+  eq(entries[0].modelKey, 'qwen2.5-1.5b-instruct');
+  eq(entries[1].modelKey, 'qwen2.5-0.5b-instruct');
+  eq(entries[0].license, 'Apache-2.0');
+  eq(entries[0].variants.length, 2);
+  eq(entries[0].variants[0].variant, AI.BM.BackendId.NPU);
+  eq(entries[0].variants[0].soc, 'kirin_x90');
+  eq(entries[0].variants[0].engineMin, '1.2.0');
+  eq(entries[0].variants[1].variant, AI.BM.BackendId.CPU);
+  for (const e of entries) {
+    for (const v of e.variants) {
+      eq(v.verified, false, '产物未发布前不得标记已核验');
+      eq(AI_REG.isVariantDownloadable(v), false, '未核验变体不可下载');
+    }
+  }
+  eq(AI.BM.modelDisplayName('qwen2.5-1.5b-instruct'), 'Qwen2.5-1.5B-Instruct');
+  eq(AI.BM.modelDisplayName('qwen2.5-0.5b-instruct'), 'Qwen2.5-0.5B-Instruct');
+  eq(AI.BM.modelDisplayName('unknown-key'), 'unknown-key');
+  const reg = new AI_REG.AiModelRegistry();
+  const v0 = reg.entries()[0].variants[0];
+  const id = AI.BM.makeArtifactId('qwen2.5-1.5b-instruct', v0);
+  ok(id.indexOf('qwen2.5-1.5b-instruct@npu:00000000') === 0, id + ' 未核验占位哈希 00000000');
+  const found = reg.findVariant(id);
+  ok(found !== null); eq(found.modelKey, 'qwen2.5-1.5b-instruct');
+  eq(reg.findVariant('nope@npu:ffffffff'), null);
+  const key = new AI.PORT.ModalVariantKey();
+  key.variant = AI.BM.BackendId.CPU; key.soc = '';
+  const byKey = reg.findVariantByKey('qwen2.5-0.5b-instruct', key);
+  ok(byKey !== null); eq(byKey.modelKey, 'qwen2.5-0.5b-instruct');
+  key.variant = AI.BM.BackendId.NPU; key.soc = 'kirin_x90';
+  ok(reg.findVariantByKey('qwen2.5-0.5b-instruct', key) !== null);
+  key.soc = 'kirin_9000';
+  eq(reg.findVariantByKey('qwen2.5-0.5b-instruct', key), null);
+  eq(reg.findVariantByKey('missing', key), null);
+  // 可下载判定
+  const v = new AI.BM.ModelVariant();
+  v.verified = false; v.sources = ['https://example.com/a'];
+  eq(AI_REG.isVariantDownloadable(v), false);
+  v.verified = true;
+  eq(AI_REG.isVariantDownloadable(v), true);
+  v.sources = ['http://example.com/a'];
+  eq(AI_REG.isVariantDownloadable(v), false, '非 https 源不可下载');
+  v.sources = [];
+  eq(AI_REG.isVariantDownloadable(v), false);
+  eq(AI_REG.isVariantDownloadable(null), false);
+});
+
+// ======================= 后端解析（services/AiBackendResolver） =======================
+
+const AI_SAMPLE = '闪搜 FlashFind 是面向鸿蒙电脑的本地文件搜索工具。它支持按文件名快速检索，并能在不联网的情况下完成索引。2027 年版本引入了内容摘要功能，单次扫描 1200 个文件。摘要功能默认关闭，用户可在设置中开启。';
+const AI_SAMPLE_VALID = JSON.stringify({
+  oneLine: '闪搜 FlashFind 是面向鸿蒙电脑的本地文件搜索工具',
+  bullets: ['它支持按文件名快速检索', '单次扫描 1200 个文件', '摘要功能默认关闭可在设置中开启'],
+  keywords: ['闪搜', '本地文件搜索', '摘要功能'],
+  lang: 'zh'
+});
+
+function aiRec(p, size, mtime, rootId) {
+  return C.makeFileRecord(p, false, size, mtime, rootId || 'r1');
+}
+function fwOk(ver = '1.2.0', min = '') {
+  const f = new AI.BM.NpuFrameworkInfo();
+  f.engineLoadable = true; f.abiOk = true; f.engineVersion = ver; f.engineMin = min;
+  return f;
+}
+function stOk() {
+  const r = new AI.BM.NpuSelfTestInfo();
+  r.ran = true; r.ok = true;
+  return r;
+}
+function mkVariant(variant, o = {}) {
+  const v = new AI.BM.ModelVariant();
+  v.variant = variant;
+  v.soc = o.soc || '';
+  v.engineMin = o.engineMin || '';
+  v.quant = o.quant || 'Q4';
+  v.bytes = o.bytes || 1024;
+  v.sha256 = o.sha256 || '';
+  v.sources = o.sources || [];
+  v.fileCount = o.fileCount || 1;
+  v.verified = o.verified === true;
+  return v;
+}
+function mkEntry(o = {}) {
+  const e = new AI.BM.ModelEntry();
+  e.modelKey = o.modelKey || 'm1';
+  e.displayName = 'Model 1';
+  e.params = 1000;
+  e.license = 'Apache-2.0';
+  e.variants = o.variants || [
+    mkVariant(AI.BM.BackendId.NPU, { soc: 'kirin_x90', engineMin: '1.2.0', sha256: 'aaaa1111aaaa1111' }),
+    mkVariant(AI.BM.BackendId.CPU, { sha256: 'bbbb2222bbbb2222' })
+  ];
+  return e;
+}
+
+class FakeBackend {
+  constructor(id, behave, o = {}) {
+    this._id = id;
+    this.behave = behave;
+    this._loaded = false;
+    this.loadCalls = 0;
+    this.unloadCalls = 0;
+    this.genCalls = 0;
+    this.probeCalls = 0;
+    this.selfTestCalls = 0;
+    this.framework = o.framework !== undefined ? o.framework : null;
+    this.selfTestInfo = o.selfTestInfo !== undefined ? o.selfTestInfo : null;
+    this.loadError = o.loadError || '';
+  }
+  id() { return this._id; }
+  async probeFramework() {
+    this.probeCalls++;
+    if (this.framework !== null) return this.framework;
+    const f = new AI.BM.NpuFrameworkInfo();
+    f.engineLoadable = false; f.abiOk = false;
+    return f;
+  }
+  async selfTest(dir, meta) {
+    this.selfTestCalls++;
+    if (this.selfTestInfo !== null) return this.selfTestInfo;
+    return stOk();
+  }
+  async load(dir, meta) {
+    if (this._loaded) return;
+    this.loadCalls++;
+    if (this.loadError.length > 0) throw new Error(this.loadError);
+    this._loaded = true;
+  }
+  unload() { this.unloadCalls++; this._loaded = false; }
+  isLoaded() { return this._loaded; }
+  async generate(prompt, opts, shouldCancel) {
+    this.genCalls++;
+    const out = typeof this.behave === 'function' ? await this.behave(prompt, opts, this.genCalls) : this.behave;
+    if (out instanceof Error) throw out;
+    const g = new AI.PORT.GeneratedText();
+    g.text = typeof out === 'string' ? out : out.text;
+    g.tokensIn = 120; g.tokensOut = 60; g.latencyMs = 15;
+    return g;
+  }
+}
+
+async function mkResolver(o = {}) {
+  const entry = o.entry || mkEntry({ modelKey: o.modelKey || 'm1' });
+  const entries = o.entries || [entry];
+  const registry = { entries: () => entries, findVariant: () => entry, findVariantByKey: () => entry };
+  const npuArtifact = entry.variants.length > 0 ? AI.BM.makeArtifactId(entry.modelKey, entry.variants[0]) : '';
+  const cpuArtifact = entry.variants.length > 1 ? AI.BM.makeArtifactId(entry.modelKey, entry.variants[1]) : '';
+  const installedIds = o.installed !== undefined ? o.installed : [npuArtifact, cpuArtifact];
+  const installed = { list: async () => installedIds.slice(), dirOf: (id) => '/models/' + id };
+  const sys = new AI.BM.NpuSystemInfo();
+  sys.soc = o.soc !== undefined ? o.soc : 'kirin_x90';
+  sys.cannVersion = o.cann !== undefined ? o.cann : 'hiaiversion 1.100.0.0';
+  sys.systemVersion = o.sysver !== undefined ? o.sysver : 'HarmonyOS 6.0.0';
+  sys.isEmulator = o.emulator === true;
+  const sysPort = {
+    calls: 0, fail: o.sysThrows === true,
+    systemInfo: async () => {
+      sysPort.calls++;
+      if (sysPort.fail) throw new Error('SYSINFO_FAILED');
+      return sys;
+    }
+  };
+  const npu = o.npu !== undefined ? o.npu : new FakeBackend(AI.BM.BackendId.NPU,
+    o.npuBehave || (() => AI_SAMPLE_VALID),
+    { framework: o.npuFramework !== undefined ? o.npuFramework : fwOk(),
+      selfTestInfo: o.npuSelfTest !== undefined ? o.npuSelfTest : stOk() });
+  const cpu = o.cpu !== undefined ? o.cpu : new FakeBackend(AI.BM.BackendId.CPU, o.cpuBehave || (() => AI_SAMPLE_VALID));
+  const prefsPort = new AI_PREFS.MemoryAiPrefs();
+  const prefs = new AI_PREFS.AiSummaryPrefs();
+  prefs.enabled = true;
+  prefs.modelKey = o.modelKey || 'm1';
+  if (o.prefs) o.prefs(prefs);
+  await prefsPort.save(prefs);
+  let nowVal = o.now !== undefined ? o.now : 1767225600000;
+  const resolver = new AI_RESOLVER.AiBackendResolver(registry, installed, sysPort, prefsPort, cpu, npu, () => nowVal);
+  return { resolver, prefsPort, npu, cpu, sysPort, sys, npuArtifact, cpuArtifact, entry, setNow: (v) => { nowVal = v; } };
+}
+
+test('后端解析：NPU 可用优先选 NPU 并绑定变体；无 NPU / 模拟器 / 引擎失败 / 自检失败降级 CPU', async () => {
+  const good = await mkResolver();
+  const r = await good.resolver.ensureBackend();
+  eq(r.backend, AI.BM.BackendId.NPU); eq(r.available, true); eq(r.reason, '');
+  eq(r.artifactId, good.npuArtifact);
+  ok(r.probe !== null);
+  eq(r.probe.available, true); eq(r.probe.reason, 'OK');
+  eq(r.probe.soc, 'kirin_x90'); eq(r.probe.probedAt, 1767225600000);
+  const port = good.resolver.getPort();
+  ok(port !== null);
+  eq(port.backend(), AI.BM.BackendId.NPU);
+  eq(port.info().artifactId, good.npuArtifact);
+  eq(port.info().variant, AI.BM.BackendId.NPU);
+  eq(port.info().soc, 'kirin_x90');
+  eq(good.npu.probeCalls, 1); eq(good.npu.selfTestCalls, 1); eq(good.npu.loadCalls, 0);
+  eq(good.cpu.loadCalls, 0);
+  const saved = await good.prefsPort.load();
+  ok(saved.npuProbe !== null); eq(saved.npuProbe.available, true);
+  await port.load();
+  eq(good.npu.loadCalls, 1); eq(port.isLoaded(), true);
+  await port.load();
+  eq(good.npu.loadCalls, 1, '已加载时不重复 load');
+  port.unload(); eq(good.npu.unloadCalls, 1);
+  // 模拟器：直接判定不可用，不触达 L1
+  const emu = await mkResolver({ emulator: true });
+  const re = await emu.resolver.ensureBackend();
+  eq(re.backend, AI.BM.BackendId.CPU); eq(re.available, true);
+  eq(re.probe.reason, 'EMULATOR'); eq(re.fallbackReason, 'EMULATOR'); eq(re.artifactId, emu.cpuArtifact);
+  eq(emu.npu.probeCalls, 0); eq(emu.npu.selfTestCalls, 0);
+  const emuPrefs = await emu.prefsPort.load();
+  eq(emuPrefs.activeBackend, AI.BM.BackendId.CPU); eq(emuPrefs.fallbackReason, 'EMULATOR');
+  // SoC 未知：不跑 L1
+  const noc = await mkResolver({ soc: '' });
+  const rn = await noc.resolver.ensureBackend();
+  eq(rn.backend, AI.BM.BackendId.CPU); eq(rn.probe.reason, 'NO_NPU_SOC'); eq(rn.fallbackReason, 'NO_NPU_SOC');
+  eq(noc.npu.probeCalls, 0);
+  // 系统 CANN 不支持 NPU
+  const cann = await mkResolver({ cann: 'hiaiversion 1.0.3.0' });
+  const rc = await cann.resolver.ensureBackend();
+  eq(rc.backend, AI.BM.BackendId.CPU); eq(rc.probe.reason, 'CANN_NO_NPU'); eq(rc.fallbackReason, 'CANN_NO_NPU');
+  // 引擎不可加载：不跑 L2 自检
+  const badFw = fwOk(); badFw.engineLoadable = false;
+  const eng = await mkResolver({ npuFramework: badFw });
+  const r1 = await eng.resolver.ensureBackend();
+  eq(r1.backend, AI.BM.BackendId.CPU); eq(r1.probe.reason, 'ENGINE_LOAD_FAILED'); eq(r1.fallbackReason, 'ENGINE_LOAD_FAILED');
+  eq(eng.npu.selfTestCalls, 0, '引擎不可加载时不做 L2 自检');
+  // ABI 不匹配
+  const badAbi = fwOk(); badAbi.abiOk = false;
+  const abi = await mkResolver({ npuFramework: badAbi });
+  eq((await abi.resolver.ensureBackend()).probe.reason, 'ENGINE_ABI_MISMATCH');
+  // 引擎版本低于模型要求
+  const oldE = await mkResolver({ npuFramework: fwOk('1.1.0', '1.2.0') });
+  eq((await oldE.resolver.ensureBackend()).probe.reason, 'ENGINE_TOO_OLD');
+  // 自检失败（透传已知 NPU 原因）
+  const stFail = new AI.BM.NpuSelfTestInfo(); stFail.ran = true; stFail.ok = false; stFail.reason = 'NPU_OOM';
+  const sf = await mkResolver({ npuSelfTest: stFail });
+  const rs = await sf.resolver.ensureBackend();
+  eq(rs.backend, AI.BM.BackendId.CPU); eq(rs.probe.reason, 'NPU_OOM'); eq(rs.fallbackReason, 'NPU_OOM');
+  eq(rs.available, true); eq(sf.npu.selfTestCalls, 1);
+  // NPU 变体未安装：跳过 L2，降级 CPU
+  const e2 = mkEntry({ modelKey: 'm9' });
+  const cpuId2 = AI.BM.makeArtifactId('m9', e2.variants[1]);
+  const noNpuVar = await mkResolver({ entry: e2, installed: [cpuId2] });
+  const rnn = await noNpuVar.resolver.ensureBackend();
+  eq(rnn.backend, AI.BM.BackendId.CPU); eq(rnn.available, true);
+  eq(rnn.probe.reason, 'SELF_TEST_FAILED');
+  eq(noNpuVar.npu.selfTestCalls, 0, 'NPU 变体未安装时跳过 L2 自检');
+  // CPU 也不可用：返回不可用
+  const none = await mkResolver({ installed: [] });
+  const rnc = await none.resolver.ensureBackend();
+  eq(rnc.backend, AI.BM.BackendId.CPU); eq(rnc.available, false);
+  eq(rnc.reason, 'NOT_INSTALLED'); eq(rnc.artifactId, '');
+  eq(none.resolver.getPort(), null);
+  // 后端实现缺失（仅 CPU）
+  const onlyCpu = await mkResolver({ npu: null });
+  const roc = await onlyCpu.resolver.ensureBackend();
+  eq(roc.backend, AI.BM.BackendId.CPU); eq(roc.available, true);
+  eq(roc.probe.reason, 'ENGINE_LOAD_FAILED');
+});
+
+test('后端解析：缓存探测不重探；forceCpu 强制 CPU；系统读取异常与无模型条目', async () => {
+  const fc = await mkResolver({ prefs: (p) => { p.forceCpu = true; } });
+  const rf = await fc.resolver.ensureBackend();
+  eq(rf.backend, AI.BM.BackendId.CPU); eq(rf.available, true); eq(rf.fallbackReason, 'FORCE_CPU');
+  eq(rf.artifactId, fc.cpuArtifact);
+  eq(fc.npu.probeCalls, 0); eq(fc.sysPort.calls, 0, '强制 CPU 不读系统信息、不探测 NPU');
+  const fp = await fc.prefsPort.load();
+  eq(fp.fallbackReason, 'FORCE_CPU'); eq(fp.activeBackend, AI.BM.BackendId.CPU);
+  // 缓存探测（可用）在环境不变时不重探
+  const now = 1767225600000;
+  const cachedProbe = new AI.BM.NpuProbeResult();
+  cachedProbe.available = true; cachedProbe.reason = AI.BM.NpuReason.OK; cachedProbe.soc = 'kirin_x90';
+  cachedProbe.systemVersion = 'HarmonyOS 6.0.0'; cachedProbe.engineVersion = AI.L.AI_ENGINE_VERSION;
+  cachedProbe.cannVersion = 'hiaiversion 1.100.0.0'; cachedProbe.probedAt = now - 5000;
+  const cp = await mkResolver({ now, prefs: (p) => { p.npuProbe = cachedProbe; } });
+  const rp = await cp.resolver.ensureBackend();
+  eq(rp.backend, AI.BM.BackendId.NPU); eq(rp.available, true);
+  eq(cp.npu.probeCalls, 0); eq(cp.npu.selfTestCalls, 0);
+  // 不可用缓存超过 24h → 重探
+  const oldProbe = new AI.BM.NpuProbeResult();
+  oldProbe.available = false; oldProbe.reason = AI.BM.NpuReason.NO_NPU_SOC; oldProbe.soc = 'kirin_x90';
+  oldProbe.systemVersion = 'HarmonyOS 6.0.0'; oldProbe.engineVersion = AI.L.AI_ENGINE_VERSION;
+  oldProbe.probedAt = now - AI.L.AI_NPU_PROBE_TTL_MS - 1;
+  const op = await mkResolver({ now, prefs: (p) => { p.npuProbe = oldProbe; } });
+  const ro = await op.resolver.ensureBackend();
+  eq(op.npu.probeCalls, 1, 'TTL 过期后重探');
+  eq(ro.backend, AI.BM.BackendId.NPU);
+  // 缓存环境变化（SoC 不同）→ 重探
+  const mismatch = new AI.BM.NpuProbeResult();
+  mismatch.available = true; mismatch.reason = AI.BM.NpuReason.OK; mismatch.soc = 'kirin_9000';
+  mismatch.systemVersion = 'HarmonyOS 6.0.0'; mismatch.engineVersion = AI.L.AI_ENGINE_VERSION; mismatch.probedAt = now - 1000;
+  const mm = await mkResolver({ now, prefs: (p) => { p.npuProbe = mismatch; } });
+  const rm = await mm.resolver.ensureBackend();
+  eq(mm.npu.probeCalls, 1); eq(rm.probe.soc, 'kirin_x90');
+  // 无模型条目 → NO_MODEL
+  const nm = await mkResolver({ entries: [] });
+  const rn = await nm.resolver.ensureBackend();
+  eq(rn.available, false); eq(rn.reason, 'NO_MODEL'); eq(nm.sysPort.calls, 0);
+  // 系统信息读取异常 → 吞掉异常并降级 CPU
+  const st = await mkResolver({ sysThrows: true });
+  const rst = await st.resolver.ensureBackend();
+  eq(rst.backend, AI.BM.BackendId.CPU); eq(rst.available, true);
+  eq(rst.probe.reason, 'NO_NPU_SOC'); eq(rst.fallbackReason, 'NO_NPU_SOC');
+  eq(st.npu.probeCalls, 0);
+  // 偏好中的 modelKey 不存在 → 回落注册表首项
+  const fb = await mkResolver({ modelKey: 'zzz-not-exist' });
+  const rfb = await fb.resolver.ensureBackend();
+  eq(rfb.backend, AI.BM.BackendId.NPU);
+  eq(rfb.artifactId, fb.npuArtifact);
+  // 第二次 ensureBackend 命中缓存，不再探测
+  const c1 = fb.npu.probeCalls;
+  const rfb2 = await fb.resolver.ensureBackend();
+  eq(rfb2.backend, AI.BM.BackendId.NPU); eq(fb.npu.probeCalls, c1);
+});
+
+test('后端解析：运行期失败白名单（立即 / 计次 / 不降级）、会话内固定 CPU 与重新检测恢复', async () => {
+  // 不降级类错误：不计数、不卸载、保持 NPU
+  const r1 = await mkResolver();
+  eq((await r1.resolver.ensureBackend()).backend, AI.BM.BackendId.NPU);
+  for (const code of ['PARSE_FAILED', 'VALIDATE_FAILED', 'NO_EVIDENCE', 'READ_FAILED', 'CANCELLED', 'UNKNOWN']) {
+    eq(await r1.resolver.onGenerateFailed(code), null, code + ' 不降级');
+  }
+  eq(r1.npu.unloadCalls, 0);
+  eq(r1.resolver.getResolution().backend, AI.BM.BackendId.NPU);
+  // 立即降级：一次性切 CPU，并记住原因
+  const res = await r1.resolver.onGenerateFailed('NPU_OOM');
+  ok(res !== null);
+  eq(res.backend, AI.BM.BackendId.CPU); eq(res.available, true); eq(res.fallbackReason, 'NPU_OOM');
+  eq(res.artifactId, r1.cpuArtifact);
+  eq(r1.npu.unloadCalls, 1);
+  eq(r1.npu.probeCalls, 1, '降级后不重新探测 NPU');
+  const p1 = await r1.prefsPort.load();
+  eq(p1.activeBackend, AI.BM.BackendId.CPU); eq(p1.fallbackReason, 'NPU_OOM');
+  ok(p1.npuProbe !== null && p1.npuProbe.available === true, '探测缓存保留');
+  // CPU 后端失败不再降级
+  eq(await r1.resolver.onGenerateFailed('NPU_OOM'), null);
+  eq(await r1.resolver.onGenerateFailed('NPU_BUSY'), null);
+  // 会话内固定 CPU：新的 ensureBackend 不回到 NPU
+  const again = await r1.resolver.ensureBackend();
+  eq(again.backend, AI.BM.BackendId.CPU);
+  eq(r1.npu.probeCalls, 1); eq(r1.npu.genCalls, 0);
+  ok(r1.resolver.getPort() !== null);
+  eq(r1.resolver.getPort().backend(), AI.BM.BackendId.CPU);
+  // 手动重新检测 NPU：清空会话降级并重探 → 回到 NPU
+  const probe = await r1.resolver.reprobeNpu();
+  eq(probe.available, true); eq(probe.reason, 'OK');
+  eq(r1.npu.probeCalls, 2);
+  eq(r1.resolver.getResolution().backend, AI.BM.BackendId.NPU);
+  ok(r1.resolver.getPort() !== null);
+  eq(r1.resolver.getPort().backend(), AI.BM.BackendId.NPU);
+  // 计次降级：连续 2 次超时
+  const r2 = await mkResolver();
+  await r2.resolver.ensureBackend();
+  eq(await r2.resolver.onGenerateFailed('NPU_GENERATE_TIMEOUT'), null, '第 1 次超时不降级');
+  eq(r2.resolver.getResolution().backend, AI.BM.BackendId.NPU);
+  eq(r2.npu.unloadCalls, 0);
+  const r2b = await r2.resolver.onGenerateFailed('NPU_GENERATE_TIMEOUT');
+  ok(r2b !== null);
+  eq(r2b.backend, AI.BM.BackendId.CPU); eq(r2b.fallbackReason, 'NPU_GENERATE_TIMEOUT');
+  eq(r2.npu.unloadCalls, 1);
+  // NPU_BUSY 同属计次
+  const r3 = await mkResolver();
+  await r3.resolver.ensureBackend();
+  eq(await r3.resolver.onGenerateFailed('NPU_BUSY'), null);
+  const r3b = await r3.resolver.onGenerateFailed('NPU_BUSY');
+  ok(r3b !== null); eq(r3b.backend, AI.BM.BackendId.CPU); eq(r3b.fallbackReason, 'NPU_BUSY');
+  // 内容 / 业务类错误不会把计次降级推向阈值
+  const r4 = await mkResolver();
+  await r4.resolver.ensureBackend();
+  for (let i = 0; i < 5; i++) {
+    eq(await r4.resolver.onGenerateFailed('VALIDATE_FAILED'), null);
+  }
+  eq(await r4.resolver.onGenerateFailed('NPU_THERMAL'), null, '内容错误不计入 NPU 故障计数');
+  eq(r4.resolver.getResolution().backend, AI.BM.BackendId.NPU);
+  // 未解析后端时调用 → 不降级
+  const fresh = await mkResolver();
+  eq(await fresh.resolver.onGenerateFailed('NPU_OOM'), null);
+});
+
+// ======================= AI 摘要服务（services/AiSummaryService） =======================
+
+class FakeModelPort {
+  constructor(backend, behave, artifactId) {
+    this._backend = backend;
+    this.behave = behave;
+    this._loaded = false;
+    this.genCalls = 0;
+    this.loadCalls = 0;
+    this.unloadCalls = 0;
+    this.loadError = '';
+    const meta = new AI.BM.ArtifactMeta();
+    meta.artifactId = artifactId || 'm1@cpu:bbbb2222';
+    meta.modelKey = 'm1';
+    meta.variant = backend;
+    meta.quant = 'Q4';
+    meta.engineVersion = '1.2.0';
+    this._meta = meta;
+  }
+  backend() { return this._backend; }
+  info() { return this._meta; }
+  async load() {
+    if (this._loaded) return;
+    this.loadCalls++;
+    if (this.loadError.length > 0) throw new Error(this.loadError);
+    this._loaded = true;
+  }
+  unload() { this.unloadCalls++; this._loaded = false; }
+  isLoaded() { return this._loaded; }
+  async generate(prompt, opts, shouldCancel) {
+    this.genCalls++;
+    const out = typeof this.behave === 'function' ? await this.behave(prompt, opts, this.genCalls) : this.behave;
+    if (out instanceof Error) throw out;
+    const g = new AI.PORT.GeneratedText();
+    g.text = out;
+    g.tokensIn = 120; g.tokensOut = 60; g.latencyMs = 15;
+    return g;
+  }
+}
+
+class FakeProvider {
+  constructor(port, resolution) {
+    this.port = port;
+    this.resolution = resolution;
+    this.ensureCalls = 0;
+    this.unloadCalls = 0;
+    this.failedCodes = [];
+    this.onFailResult = null;
+  }
+  async ensureBackend(force) { this.ensureCalls++; return this.resolution; }
+  getPort() { return this.port; }
+  async onGenerateFailed(code) { this.failedCodes.push(code); return this.onFailResult; }
+  unload() { this.unloadCalls++; if (this.port !== null) this.port.unload(); }
+}
+
+function mkResolution(backend, available, reason) {
+  const r = new AI.BM.BackendResolution();
+  r.backend = backend === undefined ? AI.BM.BackendId.CPU : backend;
+  r.available = available !== false;
+  r.reason = reason || '';
+  r.fallbackReason = '';
+  r.artifactId = r.backend + '-artifact';
+  r.probe = null;
+  return r;
+}
+function mkSource(texts) {
+  return {
+    readText: async (p, maxBytes) => {
+      const r = new AI.PORT.TextReadResult();
+      const t = texts[p];
+      if (t === undefined || t === null) {
+        r.ok = false; r.error = 'READ_FAILED'; r.bytes = 0;
+        return r;
+      }
+      r.ok = true; r.text = t; r.bytes = Buffer.byteLength(t, 'utf8');
+      return r;
+    }
+  };
+}
+function mkRuntime(o = {}) {
+  return {
+    batteryPct: () => (o.batteryPct !== undefined ? o.batteryPct : 100),
+    charging: () => o.charging === true,
+    thermalWarning: () => o.thermal === true,
+    foreground: () => o.foreground !== false,
+    busy: () => o.busy === true
+  };
+}
+
+async function mkService(o = {}) {
+  const io = o.io || new MemIo();
+  const store = o.store || new AI_STORE.AiSummaryStore(io);
+  const prefsPort = o.prefsPort || new AI_PREFS.MemoryAiPrefs();
+  if (o.prefsPort === undefined) {
+    const p = o.prefs || new AI_PREFS.AiSummaryPrefs();
+    p.enabled = o.enabled !== false;
+    if (p.modelKey.length === 0) p.modelKey = o.modelKey || 'm1';
+    if (o.excludedRootIds) p.excludedRootIds = o.excludedRootIds.slice();
+    if (o.degradeToExtractive === false) p.degradeToExtractive = false;
+    await prefsPort.save(p);
+  }
+  const backendId = o.backend === undefined ? AI.BM.BackendId.CPU : o.backend;
+  const port = o.port !== undefined ? o.port : new FakeModelPort(backendId, o.behave !== undefined ? o.behave : AI_SAMPLE_VALID);
+  const resolution = o.resolution !== undefined ? o.resolution : mkResolution(backendId, true);
+  const provider = o.provider !== undefined ? o.provider : new FakeProvider(port, resolution);
+  const runtime = o.runtime !== undefined ? o.runtime : mkRuntime(o.runtimeOpts || {});
+  let nowVal = o.now !== undefined ? o.now : 1767225600000;
+  const svc = new AI_SERVICE.AiSummaryService(store, mkSource(o.texts || {}), provider, prefsPort, runtime, () => nowVal);
+  return { io, store, svc, prefsPort, port, provider, runtime, setNow: (v) => { nowVal = v; } };
+}
+
+test('AI 摘要服务：关闭时零副作用（不读库不搜、检索返回 DISABLED）', async () => {
+  const env = await mkService({ enabled: false, texts: { '/r1/a.txt': AI_SAMPLE } });
+  await env.svc.init();
+  eq(env.svc.isEnabled(), false);
+  eq(env.svc.isLoaded(), false);
+  eq(env.io.names().length, 0, '关闭状态不创建任何 AI 存储文件');
+  const sr = await env.svc.search('闪搜');
+  eq(sr.emptyReason, AI.MODELS.AiEmptyReason.DISABLED);
+  eq(sr.hits.length, 0); eq(sr.total, 0);
+  const report = await env.svc.refreshFromMainIndex([mkRoot('r1', '文档')], [aiRec('/r1/a.txt', 100, 1000)], []);
+  eq(report.queued, 0); eq(report.removed, 0);
+  eq(env.svc.queueLength(), 0);
+  eq(await env.svc.generateNow('/r1/a.txt'), null);
+  eq(env.svc.lastGate(), 'DISABLED');
+  eq(env.svc.getPrefs().modelKey, 'm1', 'init 仍读取偏好');
+  eq(env.provider.ensureCalls, 0); eq(env.port.loadCalls, 0); eq(env.port.genCalls, 0);
+  eq(await env.svc.retryFailed(), 0);
+  const st = env.svc.getStats();
+  eq(st.enabled, false); eq(st.total, 0); eq(st.modelReady, false);
+  eq(env.svc.isLargeMode(), false);
+  eq(env.svc.currentResolution(), null);
+  // 关闭状态下再次 init 无副作用
+  await env.svc.init();
+  eq(env.svc.isLoaded(), false);
+});
+
+test('AI 摘要服务：新增候选入队 → 假模型生成 → 校验 / 证据 → 检索命中 → 统计', async () => {
+  const SZ = Buffer.byteLength(AI_SAMPLE, 'utf8');
+  const texts = { '/r1/notes.txt': AI_SAMPLE, '/r1/readme.md': AI_SAMPLE, '/r1/new.txt': AI_SAMPLE };
+  const env = await mkService({ texts });
+  await env.svc.init();
+  eq(env.svc.isEnabled(), true); eq(env.svc.isLoaded(), true);
+  ok(env.io.has('manifest.json'));
+  eq(env.store.getManifest().modelKey, 'm1', '加载时写入当前模型标识');
+  const roots = [mkRoot('r1', '文档', M.RootStatus.READY)];
+  const records = [
+    aiRec('/r1/notes.txt', SZ, 2000),
+    aiRec('/r1/readme.md', SZ, 2100),
+    aiRec('/r1/image.png', 100, 2200),
+    C.makeFileRecord('/r1/empty.txt', false, 0, 2300, 'r1'),
+    aiRec('/r1/.hidden.txt', 50, 2400),
+    C.makeFileRecord('/r1/sub', true, 0, 2500, 'r1')
+  ];
+  const rep = await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep.queued, 2); eq(rep.removed, 0);
+  eq(env.svc.queueLength(), 2);
+  eq(env.svc.notIndexedCount(), 2);
+  eq(await env.svc.processQueue(5), 2);
+  eq(env.svc.queueLength(), 0);
+  eq(env.provider.ensureCalls, 2);
+  eq(env.port.loadCalls, 1, '同一端口只加载一次');
+  eq(env.port.genCalls, 2);
+  const doc = env.store.findByPath('/r1/notes.txt');
+  ok(doc !== null);
+  eq(doc.status, AI.MODELS.AiSummaryStatus.OK);
+  eq(doc.generator, AI.MODELS.AiSummaryGenerator.MODEL);
+  eq(doc.backend, AI.BM.BackendId.CPU);
+  eq(doc.artifactId, 'm1@cpu:bbbb2222');
+  eq(doc.modelKey, 'm1');
+  eq(doc.errorCode, 0);
+  eq(doc.stale, false);
+  eq(doc.summary.oneLine, '闪搜 FlashFind 是面向鸿蒙电脑的本地文件搜索工具');
+  eq(doc.summary.bullets.length, 3);
+  eq(doc.summary.keywords.length, 3);
+  eq(doc.summary.lang, 'zh');
+  eq(doc.evidence.length, 3, '三条要点均找到原文依据');
+  ok(doc.evidence[0].quote.length > 0 && AI_SAMPLE.indexOf(doc.evidence[0].quote) >= 0);
+  eq(doc.fingerprint, AI.POL.fingerprintForFile(SZ, 2000, 'm1'));
+  eq(doc.size, SZ); eq(doc.mtimeMs, 2000);
+  eq(doc.promptVersion, AI.L.AI_PROMPT_VERSION); eq(doc.policyVersion, AI.L.AI_POLICY_VERSION);
+  eq(doc.extractorVersion, AI.L.AI_EXTRACTOR_VERSION);
+  eq(doc.attempts, 1); eq(doc.tokensIn, 120); eq(doc.tokensOut, 60);
+  eq(doc.rootId, 'r1');
+  // 检索
+  const s1 = await env.svc.search('摘要功能');
+  eq(s1.hits.length, 2); eq(s1.total, 2); eq(s1.truncated, false);
+  eq(s1.notIndexedCount, 0);
+  ok(s1.hits[0].matchedFields.indexOf('bullets') >= 0);
+  ok(s1.hits[0].matchedFields.indexOf('keywords') >= 0);
+  eq((await env.svc.search('闪搜')).hits.length, 2);
+  eq((await env.svc.search('闪搜 按文件名')).hits.length, 2);
+  eq((await env.svc.search('不存在的词')).emptyReason, AI.MODELS.AiEmptyReason.NO_MATCH);
+  eq((await env.svc.search('闪')).emptyReason, AI.MODELS.AiEmptyReason.QUERY_TOO_SHORT);
+  const filtered = await env.svc.search('摘要功能', 10, (d) => d.path.endsWith('.md'));
+  eq(filtered.hits.length, 1); eq(filtered.hits[0].doc.path, '/r1/readme.md');
+  // 统计
+  const st = env.svc.getStats();
+  eq(st.total, 2); eq(st.ok, 2); eq(st.failed, 0); eq(st.stale, 0); eq(st.pending, 0);
+  eq(st.enabled, true); eq(st.modelReady, true); eq(st.modelKey, 'm1');
+  eq(st.activeBackend, AI.BM.BackendId.CPU); eq(st.forceCpu, false);
+  eq(st.quotaBytes, AI.L.AI_STORAGE_QUOTA_BYTES);
+  eq(st.maxDocs, AI.L.AI_MAX_DOCS);
+  eq(st.lastError, '');
+  eq(env.svc.notIndexedCount(), 0);
+  ok(env.svc.currentResolution() !== null);
+  // 再次刷新：无变化 → 不再入队
+  const rep2 = await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep2.queued, 0); eq(rep2.removed, 0);
+  eq(env.svc.queueLength(), 0);
+  // 新增文件 + 删除文件
+  const recs2 = records.filter((r) => r.path !== '/r1/readme.md').concat([aiRec('/r1/new.txt', SZ, 2600)]);
+  const rep3 = await env.svc.refreshFromMainIndex(roots, recs2, []);
+  eq(rep3.queued, 1); eq(rep3.removed, 1);
+  eq(await env.svc.processQueue(5), 1);
+  eq(env.store.totalCount(), 2);
+  eq((await env.svc.search('摘要功能')).total, 2);
+  eq(env.store.findByPath('/r1/readme.md'), null);
+  ok(env.store.findByPath('/r1/new.txt') !== null);
+});
+
+test('AI 摘要服务：模型输出非法重试后降级规则摘要；禁用降级则记失败并可重试', async () => {
+  const texts = { '/r1/a.txt': AI_SAMPLE };
+  const roots = [mkRoot('r1', '文档')];
+  const records = [aiRec('/r1/a.txt', Buffer.byteLength(AI_SAMPLE, 'utf8'), 2000)];
+  // (a) 允许降级：两次解析失败后生成抽取式摘要（规则摘要）
+  const env = await mkService({ texts, behave: '这不是 JSON' });
+  await env.svc.init();
+  await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(await env.svc.processQueue(5), 1);
+  eq(env.port.genCalls, 2, '解析失败重试 1 次（共 2 次调用）');
+  deepEq(env.provider.failedCodes, ['PARSE_FAILED']);
+  const doc = env.store.findByPath('/r1/a.txt');
+  ok(doc !== null);
+  eq(doc.status, AI.MODELS.AiSummaryStatus.OK);
+  eq(doc.generator, AI.MODELS.AiSummaryGenerator.EXTRACTIVE);
+  eq(doc.errorCode, 8, 'PARSE_FAILED');
+  eq(doc.backend, AI.BM.BackendId.CPU);
+  eq(doc.summary.oneLine, '闪搜 FlashFind 是面向鸿蒙电脑的本地文件搜索工具');
+  eq(doc.summary.bullets.length, 3);
+  eq(doc.summary.bullets[0], '它支持按文件名快速检索，并能在不联网的情况下完成索引');
+  eq(doc.evidence.length, 3);
+  const st = env.svc.getStats();
+  eq(st.ok, 1); eq(st.extractive, 1); eq(st.failed, 0);
+  eq((await env.svc.search('摘要功能')).total, 1, '规则摘要同样可检索');
+  // (b) 禁用降级：记录失败，可按重试重新入队
+  const env2 = await mkService({ texts, behave: '这不是 JSON', degradeToExtractive: false });
+  await env2.svc.init();
+  await env2.svc.refreshFromMainIndex(roots, records, []);
+  eq(await env2.svc.processQueue(5), 1);
+  eq(env2.port.genCalls, 2);
+  const failed = env2.store.findByPath('/r1/a.txt');
+  ok(failed !== null);
+  eq(failed.status, AI.MODELS.AiSummaryStatus.FAILED);
+  eq(failed.errorCode, 8);
+  eq(failed.attempts, 1);
+  eq(failed.summary.oneLine, '');
+  const st2 = env2.svc.getStats();
+  eq(st2.failed, 1); eq(st2.ok, 0);
+  eq(st2.lastError, 'PARSE_FAILED');
+  eq((await env2.svc.search('闪搜')).total, 0, '失败条目不进检索');
+  eq((await env2.svc.search('闪搜')).emptyReason, AI.MODELS.AiEmptyReason.NO_MATCH);
+  eq(env2.svc.getStats().lastError, 'PARSE_FAILED');
+  // 刷新：未达重试上限的失败条目会再次作为 RETRY 入队
+  const rep = await env2.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep.queued, 1);
+  eq(env2.svc.queueLength(), 1);
+  eq(await env2.svc.processQueue(1), 1);
+  eq((await env2.store.findByPath('/r1/a.txt')).attempts, 2);
+  // 手动重试失败项：重置 attempts 重新入队
+  eq(await env2.svc.retryFailed(), 1);
+  eq(env2.svc.queueLength(), 1);
+  eq(await env2.svc.processQueue(1), 1);
+  eq((await env2.store.findByPath('/r1/a.txt')).attempts, 1, '手动重试从 1 重新计数');
+});
+
+test('AI 摘要服务：NPU 运行期失败自动降级 CPU 并重试成功（会话内固定 CPU）', async () => {
+  const mr = await mkResolver({ npuBehave: () => new Error('NPU_OOM'), cpuBehave: () => AI_SAMPLE_VALID });
+  const io = new MemIo();
+  const texts = { '/r1/a.txt': AI_SAMPLE, '/r1/b.txt': AI_SAMPLE, '/r1/c.txt': AI_SAMPLE };
+  const store = new AI_STORE.AiSummaryStore(io);
+  let nowVal = 1767225600000;
+  const adapter = {
+    ensureBackend: (force) => mr.resolver.ensureBackend(force),
+    getPort: () => mr.resolver.getPort(),
+    onGenerateFailed: (code) => mr.resolver.onGenerateFailed(code),
+    unload: () => mr.resolver.unload()
+  };
+  const svc = new AI_SERVICE.AiSummaryService(store, mkSource(texts), adapter, mr.prefsPort, mkRuntime(), () => nowVal);
+  await svc.init();
+  const SZ = Buffer.byteLength(AI_SAMPLE, 'utf8');
+  const roots = [mkRoot('r1', '文档')];
+  const records = [aiRec('/r1/a.txt', SZ, 2000), aiRec('/r1/b.txt', SZ, 2100)];
+  await svc.refreshFromMainIndex(roots, records, []);
+  eq(await svc.processQueue(5), 2);
+  eq(mr.npu.probeCalls, 1); eq(mr.npu.selfTestCalls, 1);
+  eq(mr.npu.loadCalls, 1, '首个文件加载 NPU');
+  eq(mr.npu.genCalls, 1, 'NPU 生成抛出基础设施错误后立即交上层降级，不在同一后端上重试');
+  eq(mr.npu.unloadCalls, 1, '降级时卸载 NPU 后端');
+  eq(mr.cpu.loadCalls, 1); eq(mr.cpu.genCalls, 2, '降级后 CPU 成功生成两条');
+  const doc = store.findByPath('/r1/a.txt');
+  ok(doc !== null);
+  eq(doc.status, AI.MODELS.AiSummaryStatus.OK);
+  eq(doc.generator, AI.MODELS.AiSummaryGenerator.MODEL);
+  eq(doc.backend, AI.BM.BackendId.CPU, '摘要记录实际使用的 CPU 后端');
+  eq(doc.artifactId, mr.cpuArtifact);
+  eq(doc.errorCode, 0);
+  eq(doc.evidence.length, 3);
+  eq(doc.summary.bullets.length, 3);
+  const res = mr.resolver.getResolution();
+  ok(res !== null);
+  eq(res.backend, AI.BM.BackendId.CPU); eq(res.available, true); eq(res.fallbackReason, 'NPU_OOM');
+  const prefs = await mr.prefsPort.load();
+  eq(prefs.activeBackend, AI.BM.BackendId.CPU);
+  eq(prefs.fallbackReason, 'NPU_OOM');
+  ok(prefs.npuProbe !== null && prefs.npuProbe.available === true, 'NPU 探测缓存保留供界面展示');
+  ok(svc.currentResolution() !== null);
+  eq(svc.currentResolution().backend, AI.BM.BackendId.CPU);
+  eq((await svc.search('摘要功能')).total, 2);
+  // 会话内固定 CPU：后续生成不再探测 / 加载 NPU
+  await svc.refreshFromMainIndex(roots, records.concat([aiRec('/r1/c.txt', SZ, 2200)]), []);
+  eq(await svc.processQueue(5), 1);
+  eq(mr.npu.probeCalls, 1); eq(mr.npu.genCalls, 1);
+  eq(mr.cpu.genCalls, 3);
+});
+
+test('AI 摘要服务：低电量门控暂停后台批处理（条目回队），手动生成直通', async () => {
+  let battery = 10;
+  const runtime = {
+    batteryPct: () => battery,
+    charging: () => false,
+    thermalWarning: () => false,
+    foreground: () => true,
+    busy: () => false
+  };
+  const texts = { '/r1/a.txt': AI_SAMPLE };
+  const env = await mkService({ texts, runtime });
+  await env.svc.init();
+  await env.svc.refreshFromMainIndex([mkRoot('r1', '文档')], [aiRec('/r1/a.txt', Buffer.byteLength(AI_SAMPLE, 'utf8'), 2000)], []);
+  eq(env.svc.queueLength(), 1);
+  eq(await env.svc.processQueue(5), 0, '低电量时批处理不执行');
+  eq(env.svc.lastGate(), 'LOW_BATTERY');
+  eq(env.svc.queueLength(), 1, '被门控的条目回到队列');
+  eq(env.port.genCalls, 0); eq(env.port.loadCalls, 0);
+  eq(env.store.findByPath('/r1/a.txt'), null);
+  // 手动按需生成：跳过电量限制
+  const doc = await env.svc.generateNow('/r1/a.txt');
+  ok(doc !== null);
+  eq(doc.status, AI.MODELS.AiSummaryStatus.OK);
+  eq(env.port.genCalls, 1);
+  eq(env.svc.lastGate(), '');
+  // 电量恢复：队列中的条目可继续处理，同一文件不新增条目
+  battery = 80;
+  eq(await env.svc.processQueue(5), 1);
+  eq(env.svc.queueLength(), 0);
+  eq(env.port.genCalls, 2);
+  eq(env.store.totalCount(), 1);
+});
+
+test('AI 摘要服务：排除的索引位置不入队且已生成条目被删除；切换模型触发 stale；清除索引', async () => {
+  const SZ = Buffer.byteLength(AI_SAMPLE, 'utf8');
+  const texts = { '/r1/a.txt': AI_SAMPLE, '/r2/b.txt': AI_SAMPLE };
+  const env = await mkService({ texts, excludedRootIds: ['r2'] });
+  await env.svc.init();
+  const roots = [mkRoot('r1', '文档'), mkRoot('r2', '项目')];
+  const records = [aiRec('/r1/a.txt', SZ, 2000, 'r1'), aiRec('/r2/b.txt', SZ, 2100, 'r2')];
+  const rep = await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep.queued, 1, '被排除根下的文本文件不入队');
+  eq(await env.svc.processQueue(5), 1);
+  eq(env.store.totalCount(), 1);
+  eq(env.store.findByPath('/r2/b.txt'), null);
+  // 切换模型键：全量 stale（保留可搜），刷新后以新模型重生成
+  await env.svc.updatePrefs((p) => { p.modelKey = 'qwen2.5-0.5b-instruct'; });
+  const staleDoc = env.store.findByPath('/r1/a.txt');
+  ok(staleDoc !== null);
+  eq(staleDoc.stale, true);
+  eq(env.store.getManifest().modelKey, 'qwen2.5-0.5b-instruct');
+  eq(env.svc.getStats().stale, 1);
+  eq(env.svc.getStats().modelKey, 'qwen2.5-0.5b-instruct');
+  eq((await env.svc.search('摘要功能')).total, 1, 'stale 条目保留可搜');
+  const rep2 = await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep2.queued, 1);
+  eq(await env.svc.processQueue(1), 1);
+  const refreshed = env.store.findByPath('/r1/a.txt');
+  eq(refreshed.stale, false);
+  eq(refreshed.modelKey, 'qwen2.5-0.5b-instruct');
+  eq(refreshed.fingerprint, AI.POL.fingerprintForFile(SZ, 2000, 'qwen2.5-0.5b-instruct'));
+  // 把 r1 加入排除列表 → 刷新后已生成条目被删除
+  await env.svc.updatePrefs((p) => { p.excludedRootIds = ['r1', 'r2']; });
+  const rep3 = await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(rep3.removed, 1); eq(rep3.queued, 0);
+  eq(env.store.totalCount(), 0);
+  eq(env.store.findByPath('/r1/a.txt'), null);
+  eq((await env.svc.search('摘要功能')).emptyReason, AI.MODELS.AiEmptyReason.NO_SUMMARY);
+  // 清除索引：清空条目与队列、卸载模型，但功能开关与偏好保留
+  await env.svc.updatePrefs((p) => { p.excludedRootIds = []; });
+  await env.svc.refreshFromMainIndex(roots, records, []);
+  eq(await env.svc.processQueue(5), 2);
+  eq(env.store.totalCount(), 2);
+  await env.svc.clear();
+  eq(env.store.totalCount(), 0);
+  eq(env.svc.isEnabled(), true);
+  eq(env.svc.queueLength(), 0);
+  ok(env.provider.unloadCalls >= 1);
+  ok(env.port.unloadCalls >= 1);
+  eq(env.svc.getStats().total, 0);
+});
+
 // ---------- 输出 ----------
 await Promise.all(pendingTests);
 const total = passed + failures.length;
