@@ -4848,7 +4848,7 @@ test('SnapshotSchema：拒绝含 . / .. 段的记录、根目录与目录缓存�
 const DG = core('Diagnostics.js');
 const mkDiagRoot = (id, name, status) => Object.assign(new M.IndexRoot(), { id, name, status });
 const mkDiagIssue = (over) => Object.assign(new M.IndexIssue('i', NOW, M.IssueCode.IO_ERROR, '/p', '消息', 'r1', ''), over || {});
-const mkDiagInput = (over) => Object.assign(new DG.DiagnosticsInput(), { version: '1.4.1', nowMs: NOW }, over || {});
+const mkDiagInput = (over) => Object.assign(new DG.DiagnosticsInput(), { version: '1.4.2', nowMs: NOW }, over || {});
 const diagLines = (input) => DG.buildDiagnostics(input).split('\n');
 
 test('FileClassifier.pathTag：稳定、短小、不泄露路径内容', () => {

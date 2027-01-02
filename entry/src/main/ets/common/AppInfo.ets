@@ -13,7 +13,7 @@ export const APP_NAME_ZH: string = '闪搜';
 export const APP_NAME_EN: string = 'FlashFind';
 export const APP_TAGLINE: string = '鸿蒙 PC 本地文件快速搜索工具';
 
-export const APP_VERSION_FALLBACK: string = '1.4.1';
+export const APP_VERSION_FALLBACK: string = '1.4.2';
 
 export const APP_AUTHOR: string = 'Allen Gao';
 export const APP_AUTHOR_EMAIL: string = 'gaowanlong@gmail.com';

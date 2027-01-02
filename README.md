@@ -8,7 +8,7 @@
 - 目标设备：`deviceTypes: ["2in1"]`，窗口最小尺寸 1024 × 640
 - SDK：HarmonyOS 26.0.1（API 26；`build-profile.json5` 写作 `"26.0.1"`），DevEco Studio 26.0.1 验证编译通过（同时保留模拟器实测记录，见 §9）
 - 仓库：<https://github.com/gaowanlong/flashfind> ；带签名的安装包见 [Releases](https://github.com/gaowanlong/flashfind/releases)（推送 `v*` tag 由 GitHub Actions 自动构建、签名并发布，见 §11.4）
-- 版本：`1.4.1`（唯一来源为 `AppScope/app.json5` 的 `versionName` / `versionCode`；应用内「索引设置 → 关于」运行时从包信息读取展示，见 §12）
+- 版本：`1.4.2`（唯一来源为 `AppScope/app.json5` 的 `versionName` / `versionCode`；应用内「索引设置 → 关于」运行时从包信息读取展示，见 §12）
 - 作者：Allen Gao <gaowanlong@gmail.com> · 版权：Copyright © 2026 Allen Gao
 - 开源协议：[MIT License](LICENSE)
 - 数据全部留在本机应用沙箱，不联网、不上传任何文件名或路径
@@ -823,7 +823,7 @@ gh run watch                                # 或实时查看本次 Actions 日�
 ./scripts/release.sh           # 一并整理 dist/ 并写入 SHA256SUMS
 ```
 
-**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.4.1-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
+**给使用者的安装说明**：系统升级到 HarmonyOS 7.0.0.130 SP9 及以上（API 26.0.1+）→ 设置 > 隐私和安全 > 高级 > 打开「允许来自非应用市场的应用」→ 从 [Releases](https://github.com/gaowanlong/flashfind/releases) 下载最新版 `flashfind-<版本>-signed.app.zip`（当前 `flashfind-1.4.2-signed.app.zip`）解压得到 `.app` → 双击安装（已装旧版可直接覆盖安装）。注意：Developer ID 签名的包**不允许上架华为应用市场**。
 
 **本仓库实现说明**：官方文档要求在 `build-profile.json5` 的 `buildOption.packOptions` 写 `installerMode: true` 后在 IDE 里执行「编译 APP(s)」。实测 DevEco Studio 26.0.1（hvigor 6.26.22）的 schema 尚未收录该字段（写入会报 `installerMode` 校验失败），因此工程**不写**该字段，改由 `scripts/sign-app.sh` 直接调用同一套 SDK 工具（`hap-sign-tool.jar` + `app_packing_tool.jar --mode installer`）完成等价流程；待后续 DevEco 版本支持后，也可改回 IDE 的「编译 APP(s)」。
 
@@ -836,7 +836,7 @@ gh run watch                                # 或实时查看本次 Actions 日�
 | 作者 | Allen Gao <gaowanlong@gmail.com> | `LICENSE`、`oh-package.json5`、`entry/oh-package.json5`、应用内「索引设置 → 关于」 |
 | 版权声明 | Copyright (c) 2026 Allen Gao <gaowanlong@gmail.com> | 同上；应用内显示为「© 2026 Allen Gao」 |
 | 开源协议 | **MIT License**（全文见 [`LICENSE`](LICENSE)） | 仓库根目录 `LICENSE`；应用内「关于 → MIT License → 查看全文」可展开完整协议（文本可选中复制） |
-| 版本号 | `versionName: 1.4.1` / `versionCode: 1040100` | 唯一来源 `AppScope/app.json5`；应用包信息（系统「应用管理」）与应用内「关于」均读取该值，界面通过 `bundleManager.getBundleInfoForSelfSync` 动态获取，不维护第二份版本号 |
+| 版本号 | `versionName: 1.4.2` / `versionCode: 1040200` | 唯一来源 `AppScope/app.json5`；应用包信息（系统「应用管理」）与应用内「关于」均读取该值，界面通过 `bundleManager.getBundleInfoForSelfSync` 动态获取，不维护第二份版本号 |
 | 作者 / 许可元数据 | `author` / `license: MIT` | 根目录与 `entry/` 的 `oh-package.json5` |
 
 - 发版时只需更新 `AppScope/app.json5` 的 `versionName` / `versionCode`，并把 `common/AppInfo.ets` 的 `APP_VERSION_FALLBACK` 同步为新版本（该值仅在预览器等读不到包信息的环境兜底展示，正常安装运行时不会用到）。

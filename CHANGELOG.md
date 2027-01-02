@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [1.4.2] - 2027-01-02
+
+本版本依据 `FlashFind-code-review-2027-01-01.md` 代码评估报告，完成全部可自动化的改进项（P0-1 ~ P0-4、P1-1 ~ P1-10、P2-1、P2-3 ~ P2-6；P2-2 经核实无需改动），共 16 轮迭代，覆盖数据安全、性能与响应性、可维护性、可测试性与质量门槛、可观测性、隐私加固、文案集中与无障碍。以下 17 组条目即本版本全部变更。
+
+### 本版验证
+
+- 核心逻辑与服务层单测：**210/210 通过**（v1.4.1 为 26 项），含 60k / 200k 记录检索、200k×200k 求交、120k Top-K、100k 快照解码、300k 次按键裁决、服务层 `FileSystemScanner` 13 例（经 `core/FsPort` 注入内存 `FakeFs`）等性能与回归用例
+- 静态检查：`scripts/lint-sources.mjs` 规则自测 19/19 通过，全仓 59 个 `.ets` 文件与 `module.json5` 0 处违规（7 条规则）
+- 构建：API 26 release 构建通过（DevEco Studio 26.0.1 / hvigor）
+- 模拟器实测：条目中标注「模拟器端到端」的各轮（P0-1 ~ P0-4、P1-1 ~ P1-4、P1-6 等）已在 HarmonyOS 6.1.1 / API 24 的 2in1 模拟器上实测通过；其余后续轮次（P1-5、P1-8、P1-9 + P2-1、P2-3 + P2-4、P2-5、P1-7 + P2-6、P1-10）以单元测试、静态检查与 API 26 release 构建验证，未重新跑模拟器端到端，新增的时钟边界刷新、扫描器真实文件系统扫描与无障碍朗读需按 `README.md` §9.3 在设备上复核
+
 ### 改进（可维护性与无障碍 / 共享文案集中与可点击区域读屏语义，P1-10）
 
 - **新增 `common/Strings.ets`**（共享文案单一来源，15 个 `STR_*` 常量）：`STR_ADD_FOLDER`、`STR_INDEX_SETTINGS`、`STR_REFRESH_INDEX`、`STR_CANCEL`、`STR_CLEAR_ALL`、`STR_REAUTH`、`STR_REBUILD`、`STR_REMOVE`、`STR_CONFIRM_REMOVE`、`STR_COPY_DIAGNOSTICS`、`STR_FULL_VERIFY`、`STR_DIAGNOSTICS_COPIED`、`STR_COPY_PATH_OK`、`STR_COPY_NAME_OK`、`STR_CLIPBOARD_UNAVAILABLE`；`Sidebar` / `EmptyState` / `SettingsPanel` / `RootsSection` / `IssuesSection` 与 `pages/Index.ets`（复制路径 / 复制文件名 / 复制文件失败的 toast）统一引用
@@ -329,6 +340,8 @@
 - 使用 Developer ID 签名的包不允许提交上架华为应用市场
 - 索引范围为 Picker 授权的文件夹，不包含未授权目录；搜索结果不索引文件内容（仅文件名 / 路径）
 
+[Unreleased]: https://github.com/gaowanlong/flashfind/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/gaowanlong/flashfind/releases/tag/v1.4.2
 [1.4.1]: https://github.com/gaowanlong/flashfind/releases/tag/v1.4.1
 [1.4.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.4.0
 [1.3.0]: https://github.com/gaowanlong/flashfind/releases/tag/v1.3.0
